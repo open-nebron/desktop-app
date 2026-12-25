@@ -170,6 +170,7 @@ fn map_deep_link_to_path(raw: &str) -> Option<String> {
         ("post", id) if !id.is_empty() => format!("/posts/{}", id),
         ("user", name) if !name.is_empty() => format!("/{}", name),
         ("crystel", _) => "/crystel".to_string(),
+        ("oauth", rest) if !rest.is_empty() => format!("/oauth/{}", rest),
         ("settings", rest) if !rest.is_empty() => format!("/settings/{}", rest),
         ("settings", _) => "/settings".to_string(),
         ("", p) if !p.is_empty() => format!("/{}", p),

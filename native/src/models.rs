@@ -1,0 +1,278 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Route {
+    Home,
+    Reels,
+    Live,
+    Saved,
+    Explore,
+    Spaces,
+    Messages,
+    Mentions,
+    Calls,
+    Profile,
+    Settings,
+}
+
+impl Route {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Route::Home => "Home",
+            Route::Reels => "Reels",
+            Route::Live => "Live",
+            Route::Saved => "Saved",
+            Route::Explore => "Explore",
+            Route::Spaces => "Spaces",
+            Route::Messages => "Messages",
+            Route::Mentions => "Mentions",
+            Route::Calls => "Calls",
+            Route::Profile => "Profile",
+            Route::Settings => "Settings",
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Route::Home => "⌂",
+            Route::Reels => "▷",
+            Route::Live => "◉",
+            Route::Saved => "◈",
+            Route::Explore => "◎",
+            Route::Spaces => "◫",
+            Route::Messages => "✉",
+            Route::Mentions => "@",
+            Route::Calls => "☎",
+            Route::Profile => "◐",
+            Route::Settings => "⚙",
+        }
+    }
+
+    pub const ALL: &'static [Route] = &[
+        Route::Home,
+        Route::Reels,
+        Route::Live,
+        Route::Saved,
+        Route::Explore,
+        Route::Spaces,
+        Route::Messages,
+        Route::Mentions,
+        Route::Calls,
+        Route::Profile,
+        Route::Settings,
+    ];
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    #[serde(alias = "id", alias = "_id", default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub premium_plan: Option<String>,
+}
+
+impl UserProfile {
+    pub fn label(&self) -> String {
+        self.display_name
+            .clone()
+            .or_else(|| self.name.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if !self.username.is_empty() {
+                    self.username.clone()
+                } else {
+                    "Nebron User".to_string()
+                }
+            })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PostAuthor {
+    #[serde(alias = "userId", alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub is_verified: bool,
+    #[serde(default)]
+    pub premium_plan: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PostItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub author: Option<PostAuthor>,
+    #[serde(default)]
+    pub author_name: Option<String>,
+    #[serde(default)]
+    pub author_username: Option<String>,
+    #[serde(default)]
+    pub author_avatar: Option<String>,
+    #[serde(default)]
+    pub likes_count: u64,
+    #[serde(default)]
+    pub comments_count: u64,
+    #[serde(default)]
+    pub shares_count: u64,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub media_urls: Vec<String>,
+}
+
+impl PostItem {
+    pub fn display_author(&self) -> String {
+        if let Some(a) = &self.author {
+            if let Some(dn) = &a.display_name {
+                if !dn.trim().is_empty() {
+                    return dn.clone();
+                }
+            }
+            if let Some(n) = &a.name {
+                if !n.trim().is_empty() {
+                    return n.clone();
+                }
+            }
+            if !a.username.is_empty() {
+                return a.username.clone();
+            }
+        }
+        self.author_name
+            .clone()
+            .or_else(|| self.author_username.clone())
+            .unwrap_or_else(|| "Nebron Member".to_string())
+    }
+
+    pub fn display_handle(&self) -> String {
+        if let Some(a) = &self.author {
+            if !a.username.is_empty() {
+                return format!("@{}", a.username);
+            }
+        }
+        if let Some(u) = &self.author_username {
+            if !u.is_empty() {
+                return format!("@{}", u);
+            }
+        }
+        String::new()
+    }
+
+    pub fn avatar_url(&self) -> Option<&str> {
+        self.author
+            .as_ref()
+            .and_then(|a| a.avatar_url.as_deref())
+            .or(self.author_avatar.as_deref())
+            .filter(|s| !s.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(alias = "icon", default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub member_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(alias = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(alias = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub unread_count: u64,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub last_message_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSession {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub server_url: String,
+    pub user: Option<UserProfile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSettings {
+    pub server_url: String,
+    pub preload_on_start: bool,
+    pub cache_media_on_disk: bool,
+    pub max_media_cache_mb: u64,
+}
+
+impl Default for NativeSettings {
+    fn default() -> Self {
+        Self {
+            server_url: "https://app.nebron.live".to_string(),
+            preload_on_start: true,
+            cache_media_on_disk: true,
+            max_media_cache_mb: 256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CacheStats {
+    pub kv_entries: usize,
+    pub feed_entries: usize,
+    pub spaces_entries: usize,
+    pub conversations_entries: usize,
+    pub media_files: usize,
+    pub media_bytes: u64,
+    pub db_bytes: u64,
+}

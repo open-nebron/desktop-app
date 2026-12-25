@@ -1,0 +1,276 @@
+use crate::models::{ChannelItem, ConversationItem, PostItem, SpaceItem, UserProfile};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use rand::RngCore;
+use reqwest::Client;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+
+pub struct PkceAuth {
+    pub state: String,
+    pub code_verifier: String,
+    pub browser_url: String,
+}
+
+pub fn create_browser_pkce_auth(server_url: &str) -> PkceAuth {
+    let mut state_bytes = [0u8; 24];
+    let mut verifier_bytes = [0u8; 48];
+    rand::thread_rng().fill_bytes(&mut state_bytes);
+    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+
+    let state = format!("dsk.{}", URL_SAFE_NO_PAD.encode(state_bytes));
+    let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
+
+    let mut hasher = Sha256::new();
+    hasher.update(code_verifier.as_bytes());
+    let challenge = URL_SAFE_NO_PAD.encode(hasher.finalize());
+
+    let base = server_url.trim_end_matches('/');
+    let browser_url = format!(
+        "{}/login?desktop_oauth=1&state={}&code_challenge={}",
+        base,
+        urlencoding_minimal(&state),
+        urlencoding_minimal(&challenge)
+    );
+    PkceAuth {
+        state,
+        code_verifier,
+        browser_url,
+    }
+}
+
+fn urlencoding_minimal(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+pub fn extract_code_from_input(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if let Some((_, code)) = parsed.query_pairs().find(|(k, _)| k == "code") {
+            let c = code.into_owned();
+            if !c.is_empty() {
+                return Some(c);
+            }
+        }
+    }
+    Some(trimmed.to_string())
+}
+
+#[derive(Clone)]
+pub struct NebronApi {
+    client: Client,
+    pub base_url: String,
+}
+
+impl NebronApi {
+    pub fn new(base_url: String) -> Self {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(12))
+            .user_agent("NebronNative/0.1 (Rust; eframe)")
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            client,
+            base_url: base_url.trim_end_matches('/').to_string(),
+        }
+    }
+
+    pub async fn exchange_code(
+        &self,
+        code: &str,
+        code_verifier: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let redirect_uri = format!("{}/oauth/callback", self.base_url);
+        let url = format!("{}/api/auth-cookie/zenuxs/exchange", self.base_url);
+        let res = self
+            .client
+            .post(&url)
+            .json(&serde_json::json!({
+                "code": code,
+                "codeVerifier": code_verifier,
+                "redirectUri": redirect_uri,
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {}", e))?;
+
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let msg = body
+                .pointer("/error/message")
+                .or_else(|| body.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("OAuth code exchange failed");
+            return Err(format!("{} (HTTP {})", msg, status.as_u16()));
+        }
+        let access = body
+            .get("accessToken")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Missing accessToken in response".to_string())?;
+        let refresh = body
+            .get("refreshToken")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        Ok((access, refresh))
+    }
+
+    pub async fn fetch_me(&self, token: &str) -> Result<UserProfile, String> {
+        let url = format!("{}/api/core/me", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let inner = val.get("user").cloned().unwrap_or(val);
+        serde_json::from_value(inner).map_err(|e| e.to_string())
+    }
+
+    pub async fn fetch_feed(&self, token: &str) -> Result<Vec<PostItem>, String> {
+        // Try recommendation feed first, fall back to core posts feed
+        let candidates = [
+            format!("{}/api/recommendation/recommendations/feed?limit=20", self.base_url),
+            format!("{}/api/core/posts?limit=20", self.base_url),
+        ];
+        for url in candidates {
+            if let Ok(res) = self.client.get(&url).bearer_auth(token).send().await {
+                if res.status().is_success() {
+                    if let Ok(val) = res.json::<Value>().await {
+                        let arr = val
+                            .get("items")
+                            .or_else(|| val.get("posts"))
+                            .or_else(|| val.get("data"))
+                            .and_then(|v| v.as_array())
+                            .or_else(|| val.as_array());
+                        if let Some(list) = arr {
+                            let parsed: Vec<PostItem> = list
+                                .iter()
+                                .filter_map(|item| {
+                                    let p = item.get("post").cloned().unwrap_or_else(|| item.clone());
+                                    serde_json::from_value::<PostItem>(p).ok()
+                                })
+                                .filter(|p| !p.id.is_empty() || !p.content.is_empty())
+                                .collect();
+                            if !parsed.is_empty() {
+                                return Ok(parsed);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    pub async fn fetch_spaces(&self, token: &str) -> Result<Vec<SpaceItem>, String> {
+        let url = format!("{}/api/spaces/spaces", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("spaces")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| serde_json::from_value::<SpaceItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_channels(
+        &self,
+        token: &str,
+        space_id: &str,
+    ) -> Result<Vec<ChannelItem>, String> {
+        let url = format!("{}/api/spaces/spaces/{}/channels", self.base_url, space_id);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("channels")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| serde_json::from_value::<ChannelItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_conversations(&self, token: &str) -> Result<Vec<ConversationItem>, String> {
+        let url = format!("{}/api/chat/conversations", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("data")
+            .or_else(|| val.get("conversations"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| serde_json::from_value::<ConversationItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn download_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let res = self
+            .client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        res.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| e.to_string())
+    }
+}

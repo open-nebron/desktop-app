@@ -1,0 +1,228 @@
+use crate::api::NebronApi;
+use crate::cache::{media_disk_path, LocalCache};
+use crate::models::{ChannelItem, ConversationItem, PostItem, SpaceItem, UserProfile};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::sync::mpsc::{self, Receiver, Sender};
+use tokio::runtime::Runtime;
+
+#[derive(Debug)]
+pub enum WorkerEvent {
+    AuthReady {
+        access_token: String,
+        refresh_token: Option<String>,
+        user: UserProfile,
+    },
+    AuthError(String),
+    MeLoaded(UserProfile),
+    FeedLoaded(Vec<PostItem>),
+    SpacesLoaded(Vec<SpaceItem>),
+    ChannelsLoaded {
+        space_id: String,
+        channels: Vec<ChannelItem>,
+    },
+    ConversationsLoaded(Vec<ConversationItem>),
+    ImageLoaded {
+        url: String,
+        rgba: Vec<u8>,
+        width: usize,
+        height: usize,
+    },
+    SyncFinished(String),
+    Error(String),
+}
+
+pub struct BackgroundWorker {
+    rt: Runtime,
+    tx: Sender<WorkerEvent>,
+    rx: Receiver<WorkerEvent>,
+    cache: LocalCache,
+    inflight_images: HashSet<String>,
+}
+
+impl BackgroundWorker {
+    pub fn new(cache: LocalCache) -> Self {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("Failed to create tokio runtime");
+        let (tx, rx) = mpsc::channel();
+        Self {
+            rt,
+            tx,
+            rx,
+            cache,
+            inflight_images: HashSet::new(),
+        }
+    }
+
+    pub fn poll_events(&self) -> Vec<WorkerEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+
+    pub fn exchange_oauth(&self, api: NebronApi, code: String, verifier: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match api.exchange_code(&code, &verifier).await {
+                Ok((access_token, refresh_token)) => {
+                    let user = api
+                        .fetch_me(&access_token)
+                        .await
+                        .unwrap_or_default();
+                    let _ = tx.send(WorkerEvent::AuthReady {
+                        access_token,
+                        refresh_token,
+                        user,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::AuthError(e));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Preload all core sections concurrently in the background (UI stays 100% responsive)
+    pub fn preload_all(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        let cache = self.cache.clone();
+
+        self.rt.spawn(async move {
+            let me_api = api.clone();
+            let feed_api = api.clone();
+            let spaces_api = api.clone();
+            let conv_api = api.clone();
+
+            let t_me = token.clone();
+            let t_feed = token.clone();
+            let t_spaces = token.clone();
+            let t_conv = token.clone();
+
+            let (me_res, feed_res, spaces_res, conv_res) = tokio::join!(
+                me_api.fetch_me(&t_me),
+                feed_api.fetch_feed(&t_feed),
+                spaces_api.fetch_spaces(&t_spaces),
+                conv_api.fetch_conversations(&t_conv),
+            );
+
+            if let Ok(me) = me_res {
+                let _ = tx.send(WorkerEvent::MeLoaded(me));
+            }
+            if let Ok(feed) = feed_res {
+                cache.set_feed(&feed);
+                let _ = tx.send(WorkerEvent::FeedLoaded(feed));
+            }
+            if let Ok(spaces) = spaces_res {
+                cache.set_spaces(&spaces);
+                let _ = tx.send(WorkerEvent::SpacesLoaded(spaces));
+            }
+            if let Ok(convs) = conv_res {
+                cache.set_conversations(&convs);
+                let _ = tx.send(WorkerEvent::ConversationsLoaded(convs));
+            }
+            let _ = tx.send(WorkerEvent::SyncFinished("Synced".to_string()));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn load_channels(
+        &self,
+        api: NebronApi,
+        token: String,
+        space_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match api.fetch_channels(&token, &space_id).await {
+                Ok(channels) => {
+                    let _ = tx.send(WorkerEvent::ChannelsLoaded { space_id, channels });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::Error(format!("Channels: {}", e)));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn request_image(
+        &mut self,
+        api: NebronApi,
+        url: String,
+        cache_to_disk: bool,
+        ctx: egui::Context,
+    ) {
+        if url.is_empty() || self.inflight_images.contains(&url) {
+            return;
+        }
+        self.inflight_images.insert(url.clone());
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let disk_path = media_disk_path(&url);
+            let bytes = if cache_to_disk && disk_path.exists() {
+                fs::read(&disk_path).ok()
+            } else {
+                None
+            };
+            let bytes = match bytes {
+                Some(b) => Some(b),
+                None => match api.download_image_bytes(&url).await {
+                    Ok(b) => {
+                        if cache_to_disk {
+                            let _ = fs::write(&disk_path, &b);
+                        }
+                        Some(b)
+                    }
+                    Err(_) => None,
+                },
+            };
+            if let Some(raw) = bytes {
+                if let Ok(img) = image::load_from_memory(&raw) {
+                    let thumb = img.thumbnail(160, 160).to_rgba8();
+                    let width = thumb.width() as usize;
+                    let height = thumb.height() as usize;
+                    let _ = tx.send(WorkerEvent::ImageLoaded {
+                        url,
+                        rgba: thumb.into_raw(),
+                        width,
+                        height,
+                    });
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+}
+
+pub struct TextureCache {
+    textures: HashMap<String, egui::TextureHandle>,
+}
+
+impl TextureCache {
+    pub fn new() -> Self {
+        Self {
+            textures: HashMap::new(),
+        }
+    }
+
+    pub fn get(&self, url: &str) -> Option<&egui::TextureHandle> {
+        self.textures.get(url)
+    }
+
+    pub fn insert(&mut self, ctx: &egui::Context, url: String, rgba: Vec<u8>, w: usize, h: usize) {
+        let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+        let handle = ctx.load_texture(format!("img:{}", url), img, egui::TextureOptions::LINEAR);
+        self.textures.insert(url, handle);
+    }
+
+    pub fn clear(&mut self) {
+        self.textures.clear();
+    }
+}

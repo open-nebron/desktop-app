@@ -20,6 +20,12 @@ export interface NebronDesktopBridge {
   setZoom: (factor: number) => Promise<number>;
   reload: () => Promise<void>;
   focusWindow: () => Promise<void>;
+  minimize: () => Promise<void>;
+  toggleMaximize: () => Promise<boolean>;
+  closeWindow: () => Promise<void>;
+  startDrag: () => Promise<void>;
+  getCacheStats: () => Promise<{ caches: number; entries: number }>;
+  clearCache: () => Promise<boolean>;
   setUnreadBadge: (count: number) => Promise<void>;
   setVoiceActive: (active: boolean) => Promise<void>;
   showNotification: (title: string, body: string) => Promise<void>;

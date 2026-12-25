@@ -105,7 +105,12 @@ fn inject_bridge(app: &AppHandle) {
         return;
     };
     let version = app.package_info().version.to_string();
-    let preamble = format!("window.__NEBRON_DESKTOP_VERSION__ = {:?};\n", version);
+    let css_json =
+        serde_json::to_string(include_str!("desktop.css")).unwrap_or_else(|_| "\"\"".to_string());
+    let preamble = format!(
+        "window.__NEBRON_DESKTOP_VERSION__ = {:?};\nwindow.__NEBRON_DESKTOP_CSS__ = {};\n",
+        version, css_json
+    );
     let _ = win.eval(&format!("{}{}", preamble, include_str!("bridge.js")));
 }
 
@@ -323,6 +328,48 @@ fn reload_app(app: AppHandle) {
 #[tauri::command]
 fn focus_window(app: AppHandle) {
     focus_main_window(&app);
+}
+
+#[tauri::command]
+fn window_minimize(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+}
+
+#[tauri::command]
+fn window_toggle_maximize(app: AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("main") {
+        let is_max = win.is_maximized().unwrap_or(false);
+        if is_max {
+            let _ = win.unmaximize();
+            return false;
+        }
+        let _ = win.maximize();
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+fn window_is_maximized(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|win| win.is_maximized().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn window_start_drag(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.start_dragging();
+    }
+}
+
+#[tauri::command]
+fn window_close(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.close();
+    }
 }
 
 #[tauri::command]
@@ -638,13 +685,20 @@ pub fn run() {
             }
         })
         .on_page_load(|webview, payload| {
+            let app = webview.app_handle();
+            if payload.event() == PageLoadEvent::Started {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.eval("window.__NEBRON_DESKTOP_BOOT__ = true;");
+                }
+                return;
+            }
             if payload.event() == PageLoadEvent::Finished {
-                inject_bridge(webview.app_handle());
-                if let Some(state) = webview.app_handle().try_state::<AppRuntimeState>() {
+                inject_bridge(app);
+                if let Some(state) = app.try_state::<AppRuntimeState>() {
                     if let Ok(settings) = state.settings.lock() {
                         let zoom = clamp_zoom(settings.zoom_factor);
                         if (zoom - 1.0).abs() > f64::EPSILON {
-                            if let Some(win) = webview.app_handle().get_webview_window("main") {
+                            if let Some(win) = app.get_webview_window("main") {
                                 let _ = win.set_zoom(zoom);
                             }
                         }
@@ -659,6 +713,11 @@ pub fn run() {
             set_zoom,
             reload_app,
             focus_window,
+            window_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
+            window_start_drag,
+            window_close,
             probe_server,
             set_unread_badge,
             set_voice_active,

@@ -1,0 +1,250 @@
+/* Nebron Desktop — Native Chrome & Web Quirk Overrides */
+:root {
+  --nebron-tb-h: 34px;
+}
+
+html[data-nebron-desktop="true"] {
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[data-nebron-desktop="true"] body {
+  padding-top: var(--nebron-tb-h) !important;
+  overscroll-behavior: none;
+}
+
+/* Keep full-height app shells cleanly sized below the custom frameless titlebar */
+html[data-nebron-desktop="true"] .h-screen {
+  height: calc(100vh - var(--nebron-tb-h)) !important;
+}
+html[data-nebron-desktop="true"] .min-h-screen {
+  min-height: calc(100vh - var(--nebron-tb-h)) !important;
+}
+
+/* Disable accidental text selection on desktop UI chrome */
+html[data-nebron-desktop="true"] button,
+html[data-nebron-desktop="true"] nav,
+html[data-nebron-desktop="true"] aside,
+html[data-nebron-desktop="true"] header,
+html[data-nebron-desktop="true"] [role="tablist"],
+html[data-nebron-desktop="true"] [role="tab"],
+html[data-nebron-desktop="true"] #nebron-titlebar,
+html[data-nebron-desktop="true"] #nebron-ctx-menu {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Keep messages, posts, inputs, and code selectable */
+html[data-nebron-desktop="true"] input,
+html[data-nebron-desktop="true"] textarea,
+html[data-nebron-desktop="true"] [contenteditable="true"],
+html[data-nebron-desktop="true"] p,
+html[data-nebron-desktop="true"] pre,
+html[data-nebron-desktop="true"] code,
+html[data-nebron-desktop="true"] .select-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Prevent ghost image/link dragging */
+html[data-nebron-desktop="true"] img,
+html[data-nebron-desktop="true"] a {
+  -webkit-user-drag: none;
+}
+
+/* Remove harsh mouse focus rings; preserve keyboard focus */
+html[data-nebron-desktop="true"] :focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Sleek native dark scrollbars */
+html[data-nebron-desktop="true"] * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(161, 161, 170, 0.28) transparent;
+}
+html[data-nebron-desktop="true"] *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+html[data-nebron-desktop="true"] *::-webkit-scrollbar-track {
+  background: transparent;
+}
+html[data-nebron-desktop="true"] *::-webkit-scrollbar-thumb {
+  background-color: rgba(161, 161, 170, 0.28);
+  border-radius: 999px;
+}
+html[data-nebron-desktop="true"] *::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(161, 161, 170, 0.48);
+}
+
+/* Custom Frameless Titlebar */
+#nebron-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nebron-tb-h);
+  z-index: 2147483600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #09090b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  font-size: 12px;
+  line-height: 1;
+  padding-left: 10px;
+}
+
+#nebron-titlebar .ntb-left,
+#nebron-titlebar .ntb-right,
+#nebron-titlebar .ntb-center {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+#nebron-titlebar .ntb-left {
+  gap: 2px;
+}
+
+#nebron-titlebar .ntb-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12px;
+  color: #f4f4f5;
+  padding-right: 8px;
+  letter-spacing: -0.01em;
+}
+
+#nebron-titlebar .ntb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #6366f1, #22d3ee);
+  flex-shrink: 0;
+}
+
+#nebron-titlebar .ntb-center {
+  flex: 1;
+  justify-content: center;
+  gap: 8px;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+#nebron-titlebar .ntb-vc-pill {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+#nebron-titlebar .ntb-vc-pill.active {
+  display: inline-flex;
+}
+#nebron-titlebar .ntb-vc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #34d399;
+}
+
+#nebron-titlebar .ntb-btn {
+  width: 28px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  border-radius: 5px;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+#nebron-titlebar .ntb-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f4f5;
+}
+
+#nebron-titlebar .ntb-win {
+  width: 44px;
+  height: 100%;
+  border-radius: 0;
+  color: #d4d4d8;
+}
+#nebron-titlebar .ntb-win:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+#nebron-titlebar .ntb-win.ntb-close:hover {
+  background: #e11d48;
+  color: #fff;
+}
+
+/* Custom Dark Right-Click Context Menu */
+#nebron-ctx-menu {
+  position: fixed;
+  z-index: 2147483640;
+  min-width: 196px;
+  background: #18181b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+  color: #f4f4f5;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  font-size: 12.5px;
+  display: none;
+}
+#nebron-ctx-menu.open {
+  display: block;
+}
+#nebron-ctx-menu .ncm-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+#nebron-ctx-menu .ncm-item:hover {
+  background: #27272a;
+  color: #fff;
+}
+#nebron-ctx-menu .ncm-item.danger:hover {
+  background: rgba(225, 29, 72, 0.22);
+  color: #fda4af;
+}
+#nebron-ctx-menu .ncm-hint {
+  color: #71717a;
+  font-size: 11px;
+}
+#nebron-ctx-menu .ncm-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.07);
+}

@@ -154,4 +154,26 @@ saveSettingsBtn.addEventListener('click', () => {
   })();
 });
 
+const ltb = document.getElementById('local-titlebar');
+if (ltb) {
+  ltb.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    void invoke('window_start_drag').catch(() => undefined);
+  });
+  ltb.addEventListener('dblclick', (e) => {
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    void invoke('window_toggle_maximize').catch(() => undefined);
+  });
+}
+document.getElementById('ltb-min')?.addEventListener('click', () => {
+  void invoke('window_minimize').catch(() => undefined);
+});
+document.getElementById('ltb-max')?.addEventListener('click', () => {
+  void invoke('window_toggle_maximize').catch(() => undefined);
+});
+document.getElementById('ltb-close')?.addEventListener('click', () => {
+  void invoke('window_close').catch(() => undefined);
+});
+
 void boot();

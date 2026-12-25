@@ -26,12 +26,70 @@ body {
   user-select: none;
 }
 
+.ltb {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 12px;
+  background: #09090b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  z-index: 10;
+}
+
+.ltb-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.ltb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #6366f1, #22d3ee);
+}
+
+.ltb-controls {
+  display: flex;
+  height: 100%;
+}
+
+.ltb-btn {
+  width: 44px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: #d4d4d8;
+  cursor: pointer;
+}
+
+.ltb-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.ltb-btn.ltb-close:hover {
+  background: #e11d48;
+  color: #fff;
+}
+
 .shell {
   min-height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: 58px 24px 24px;
 }
 
 .card {

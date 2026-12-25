@@ -116,6 +116,19 @@ fn register_global_shortcuts(app: &AppHandle, settings: &DesktopSettings) {
             }
         });
     }
+
+    // Hold-to-talk global Push-to-Talk shortcut (pressed = unmute, released = mute)
+    let ptt_key = settings.ptt_shortcut.trim().to_string();
+    if !ptt_key.is_empty() && ptt_key != mute_key && ptt_key != deafen_key {
+        let handle = app.clone();
+        let _ = gs.on_shortcut(
+            ptt_key.as_str(),
+            move |_app, _shortcut, event| match event.state {
+                ShortcutState::Pressed => dispatch_to_web(&handle, "ptt_down", None),
+                ShortcutState::Released => dispatch_to_web(&handle, "ptt_up", None),
+            },
+        );
+    }
 }
 
 #[tauri::command]
@@ -252,6 +265,25 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_desktop_settings(app: AppHandle) {
+    focus_main_window(&app);
+    dispatch_to_web(&app, "navigate", Some("/settings/desktop"));
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<bool, String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+#[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     match updater.check().await.map_err(|e| e.to_string())? {
@@ -320,10 +352,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "settings" => {
                 focus_main_window(app);
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win
-                        .eval("window.location.href = 'tauri://localhost/index.html?settings=1';");
-                }
+                dispatch_to_web(app, "navigate", Some("/settings/desktop"));
             }
             "check_updates" => {
                 let handle = app.clone();
@@ -466,7 +495,9 @@ pub fn run() {
             set_voice_active,
             show_native_notification,
             open_external_url,
+            open_desktop_settings,
             check_for_updates,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nebron desktop application");

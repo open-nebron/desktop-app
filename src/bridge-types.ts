@@ -19,7 +19,9 @@ export interface NebronDesktopBridge {
   setVoiceActive: (active: boolean) => Promise<void>;
   showNotification: (title: string, body: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  openSettings: () => Promise<void>;
   checkForUpdates: () => Promise<{ available: boolean; version?: string }>;
+  installUpdate: () => Promise<boolean>;
   onAction: (cb: (action: string, payload?: unknown) => void) => () => void;
 }
 

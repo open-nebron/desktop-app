@@ -34,6 +34,12 @@
         document.querySelector('[aria-label="Deafen audio"], [aria-label="Undeafen audio"]') ||
         document.querySelector('[data-testid="voice-deafen-btn"]');
       if (btn && btn instanceof HTMLElement) btn.click();
+    } else if (action === 'ptt_down') {
+      const muteBtn = document.querySelector('[aria-label="Unmute microphone"]');
+      if (muteBtn && muteBtn instanceof HTMLElement) muteBtn.click();
+    } else if (action === 'ptt_up') {
+      const unmuteBtn = document.querySelector('[aria-label="Mute microphone"]');
+      if (unmuteBtn && unmuteBtn instanceof HTMLElement) unmuteBtn.click();
     } else if (action === 'open_quick_switcher') {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
     } else if (action === 'navigate' && typeof payload === 'string' && payload.startsWith('/')) {
@@ -52,7 +58,9 @@
     showNotification: (title, body) =>
       invokeSafe('show_native_notification', { title: String(title || 'Nebron'), body: String(body || '') }),
     openExternal: (url) => invokeSafe('open_external_url', { url: String(url || '') }),
+    openSettings: () => invokeSafe('open_desktop_settings'),
     checkForUpdates: () => invokeSafe('check_for_updates'),
+    installUpdate: () => invokeSafe('install_update'),
     onAction: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);

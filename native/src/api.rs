@@ -1,4 +1,4 @@
-use crate::models::{ChannelItem, ConversationItem, PostItem, SpaceItem, UserProfile};
+use crate::models::{ChannelItem, ChatMessage, ConversationItem, PostItem, SpaceItem, UserProfile};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
@@ -256,6 +256,145 @@ impl NebronApi {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    pub async fn fetch_messages(
+        &self,
+        token: &str,
+        conversation_id: &str,
+    ) -> Result<Vec<ChatMessage>, String> {
+        let url = format!(
+            "{}/api/chat/conversations/{}/messages?limit=60",
+            self.base_url, conversation_id
+        );
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("messages")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        let mut list: Vec<ChatMessage> = arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let mut m = serde_json::from_value::<ChatMessage>(item.clone()).ok()?;
+                        if m.conversation_id.is_empty() {
+                            m.conversation_id = conversation_id.to_string();
+                        }
+                        if m.sender_name.is_none() {
+                            m.sender_name = item
+                                .pointer("/sender/displayName")
+                                .or_else(|| item.pointer("/sender/name"))
+                                .or_else(|| item.pointer("/sender/username"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                        }
+                        if m.body.is_empty() && m.encrypted {
+                            m.body = "[Encrypted message — view on web/mobile]".to_string();
+                        }
+                        Some(m)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Ensure oldest-to-newest display order
+        if list.len() >= 2 {
+            let first_ts = list.first().and_then(|m| m.created_at.as_deref()).unwrap_or("");
+            let last_ts = list.last().and_then(|m| m.created_at.as_deref()).unwrap_or("");
+            if !first_ts.is_empty() && !last_ts.is_empty() && first_ts > last_ts {
+                list.reverse();
+            }
+        }
+        Ok(list)
+    }
+
+    pub async fn send_message(
+        &self,
+        token: &str,
+        conversation_id: &str,
+        body: &str,
+        client_id: &str,
+        reply_to_id: Option<&str>,
+    ) -> Result<ChatMessage, String> {
+        let url = format!(
+            "{}/api/chat/conversations/{}/messages",
+            self.base_url, conversation_id
+        );
+        let mut payload = serde_json::json!({
+            "body": body,
+            "clientId": client_id,
+        });
+        if let Some(rid) = reply_to_id {
+            payload["replyToId"] = serde_json::Value::String(rid.to_string());
+        }
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status();
+        let val: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let msg = val
+                .pointer("/error/message")
+                .or_else(|| val.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Failed to send message");
+            return Err(format!("{} (HTTP {})", msg, status.as_u16()));
+        }
+        let inner = val
+            .get("message")
+            .or_else(|| val.get("data"))
+            .cloned()
+            .unwrap_or(val);
+        let mut msg = serde_json::from_value::<ChatMessage>(inner).unwrap_or(ChatMessage {
+            id: client_id.to_string(),
+            conversation_id: conversation_id.to_string(),
+            body: body.to_string(),
+            created_at: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        });
+        if msg.conversation_id.is_empty() {
+            msg.conversation_id = conversation_id.to_string();
+        }
+        Ok(msg)
+    }
+
+    pub async fn delete_message(
+        &self,
+        token: &str,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<(), String> {
+        let url = format!(
+            "{}/api/chat/conversations/{}/messages/{}",
+            self.base_url, conversation_id, message_id
+        );
+        let res = self
+            .client
+            .delete(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
     }
 
     pub async fn download_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {

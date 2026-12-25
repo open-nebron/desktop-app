@@ -266,12 +266,38 @@ impl Default for NativeSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    #[serde(alias = "_id", alias = "messageId", default)]
+    pub id: String,
+    #[serde(default)]
+    pub conversation_id: String,
+    #[serde(default)]
+    pub sender_id: String,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    #[serde(alias = "content", default)]
+    pub body: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default)]
+    pub failed: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CacheStats {
     pub kv_entries: usize,
     pub feed_entries: usize,
     pub spaces_entries: usize,
     pub conversations_entries: usize,
+    pub messages_entries: usize,
     pub media_files: usize,
     pub media_bytes: u64,
     pub db_bytes: u64,

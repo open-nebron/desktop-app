@@ -1,15 +1,17 @@
 use crate::api::{create_browser_pkce_auth, extract_code_from_input, NebronApi, PkceAuth};
 use crate::cache::{clear_session, load_session, load_settings, save_session, save_settings, LocalCache};
+use crate::ipc::start_ipc_listener;
 use crate::models::{
-    ChannelItem, ConversationItem, NativeSettings, PostItem, Route, SpaceItem, StoredSession,
-    UserProfile,
+    ChannelItem, ChatMessage, ConversationItem, NativeSettings, PostItem, Route, SpaceItem,
+    StoredSession, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
 use crate::worker::{BackgroundWorker, TextureCache, WorkerEvent};
 use egui::{Align, Color32, Layout, Margin, RichText, Rounding, Sense, Stroke, Vec2};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 pub struct NebronNativeApp {
     settings: NativeSettings,
@@ -37,6 +39,13 @@ pub struct NebronNativeApp {
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
     selected_conv_id: Option<String>,
+    conv_search: String,
+    messages_by_conv: HashMap<String, Vec<ChatMessage>>,
+    messages_loading_conv: Option<String>,
+    chat_input: String,
+    reply_to_msg: Option<ChatMessage>,
+    last_chat_poll: Instant,
+    ipc_rx: Receiver<String>,
 
     composer_text: String,
     sync_label: String,
@@ -46,7 +55,7 @@ pub struct NebronNativeApp {
 }
 
 impl NebronNativeApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_deep_link: Option<String>) -> Self {
         apply_nebron_theme(&cc.egui_ctx);
 
         let settings = load_settings();
@@ -54,15 +63,26 @@ impl NebronNativeApp {
         let worker = BackgroundWorker::new(cache.clone());
         let session = load_session();
 
+        let (ipc_tx, ipc_rx) = mpsc::channel();
+        start_ipc_listener(ipc_tx, cc.egui_ctx.clone());
+
         // Instant 0 ms paint from SQLite disk cache!
         let cached_feed = cache.get_feed();
         let cached_spaces = cache.get_spaces();
         let cached_convs = cache.get_conversations();
+        let mut messages_by_conv = HashMap::new();
+        for c in cached_convs.iter().take(5) {
+            let msgs = cache.get_messages(&c.id);
+            if !msgs.is_empty() {
+                messages_by_conv.insert(c.id.clone(), msgs);
+            }
+        }
 
         let feed_loading = cached_feed.is_empty();
         let spaces_loading = cached_spaces.is_empty();
         let conversations_loading = cached_convs.is_empty();
         let first_space = cached_spaces.first().map(|s| s.id.clone());
+        let first_conv = cached_convs.first().map(|c| c.id.clone());
 
         let mut app = Self {
             settings_server_input: settings.server_url.clone(),
@@ -87,17 +107,48 @@ impl NebronNativeApp {
             selected_channel_id: None,
             conversations: cached_convs,
             conversations_loading,
-            selected_conv_id: None,
+            selected_conv_id: first_conv,
+            conv_search: String::new(),
+            messages_by_conv,
+            messages_loading_conv: None,
+            chat_input: String::new(),
+            reply_to_msg: None,
+            last_chat_poll: Instant::now(),
+            ipc_rx,
             composer_text: String::new(),
             sync_label: "Warming cache…".to_string(),
             last_frame: Instant::now(),
             fps_smooth: 60.0,
         };
 
+        if let Some(dl) = initial_deep_link {
+            app.handle_deep_link(&dl, &cc.egui_ctx);
+        }
         if app.settings.preload_on_start {
             app.trigger_sync(&cc.egui_ctx);
         }
         app
+    }
+
+    fn handle_deep_link(&mut self, raw_url: &str, ctx: &egui::Context) {
+        if let Some(code) = extract_code_from_input(raw_url) {
+            if let Some(pkce) = self.pkce.as_ref() {
+                self.auth_busy = true;
+                self.auth_error = None;
+                self.worker.exchange_oauth(
+                    self.api(),
+                    code,
+                    pkce.code_verifier.clone(),
+                    ctx.clone(),
+                );
+            } else {
+                // Pre-fill code input if app was restarted during browser login
+                self.code_input = raw_url.to_string();
+                self.auth_error = Some(
+                    "Browser login returned! Click 'Complete Sign In' (or start login again if session reset).".to_string(),
+                );
+            }
+        }
     }
 
     fn api(&self) -> NebronApi {
@@ -122,6 +173,14 @@ impl NebronNativeApp {
     }
 
     fn process_events(&mut self, ctx: &egui::Context) {
+        let mut pending_links = Vec::new();
+        while let Ok(link) = self.ipc_rx.try_recv() {
+            pending_links.push(link);
+        }
+        for link in pending_links {
+            self.handle_deep_link(&link, ctx);
+        }
+
         for ev in self.worker.poll_events() {
             match ev {
                 WorkerEvent::AuthReady {
@@ -190,6 +249,48 @@ impl NebronNativeApp {
                     }
                     self.conversations = items;
                     self.conversations_loading = false;
+                }
+                WorkerEvent::MessagesLoaded {
+                    conversation_id,
+                    messages,
+                } => {
+                    if self.messages_loading_conv.as_deref() == Some(conversation_id.as_str()) {
+                        self.messages_loading_conv = None;
+                    }
+                    self.messages_by_conv.insert(conversation_id, messages);
+                }
+                WorkerEvent::MessageSent {
+                    conversation_id,
+                    client_id,
+                    message,
+                } => {
+                    let list = self.messages_by_conv.entry(conversation_id).or_default();
+                    if let Some(pos) = list.iter().position(|m| m.id == client_id) {
+                        list[pos] = message;
+                    } else if !list.iter().any(|m| m.id == message.id) {
+                        list.push(message);
+                    }
+                }
+                WorkerEvent::MessageSendFailed {
+                    conversation_id,
+                    client_id,
+                    error,
+                } => {
+                    if let Some(list) = self.messages_by_conv.get_mut(&conversation_id) {
+                        if let Some(m) = list.iter_mut().find(|m| m.id == client_id) {
+                            m.pending = false;
+                            m.failed = true;
+                        }
+                    }
+                    self.sync_label = format!("Send failed: {}", error);
+                }
+                WorkerEvent::MessageDeleted {
+                    conversation_id,
+                    message_id,
+                } => {
+                    if let Some(list) = self.messages_by_conv.get_mut(&conversation_id) {
+                        list.retain(|m| m.id != message_id);
+                    }
                 }
                 WorkerEvent::ImageLoaded {
                     url,
@@ -592,7 +693,39 @@ impl NebronNativeApp {
     }
 
     fn draw_messages(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(RichText::new("Messages").size(20.0).strong());
+        let my_id = self
+            .session
+            .as_ref()
+            .and_then(|s| s.user.as_ref())
+            .map(|u| u.user_id.clone())
+            .unwrap_or_default();
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+
+        // Live refresh active conversation every 3s while Messages is open
+        if let (Some(conv_id), Some(token)) = (self.selected_conv_id.clone(), token_opt.clone()) {
+            if self.last_chat_poll.elapsed() > Duration::from_secs(3) {
+                self.last_chat_poll = Instant::now();
+                self.worker.load_messages(self.api(), token, conv_id, ctx.clone());
+            }
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Messages").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Sync").clicked() {
+                    self.trigger_sync(ctx);
+                    if let (Some(cid), Some(tok)) =
+                        (self.selected_conv_id.clone(), token_opt.clone())
+                    {
+                        self.worker.load_messages(self.api(), tok, cid, ctx.clone());
+                    }
+                }
+            });
+        });
         ui.add_space(6.0);
 
         if self.conversations_loading && self.conversations.is_empty() {
@@ -605,50 +738,319 @@ impl NebronNativeApp {
         }
 
         let convs = self.conversations.clone();
-        for c in convs {
-            let title = c
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("Conversation {}", &c.id[..c.id.len().min(6)]));
-            let selected = self.selected_conv_id.as_deref() == Some(c.id.as_str());
-            let resp = egui::Frame::none()
-                .fill(if selected { colors::SURFACE } else { colors::CARD })
-                .stroke(Stroke::new(
-                    1.0,
-                    if selected { colors::INDIGO } else { colors::BORDER_SUBTLE },
-                ))
-                .rounding(Rounding::same(10.0))
-                .inner_margin(Margin::same(10.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        self.draw_avatar(ui, c.avatar_url.as_deref(), &title, 34.0, ctx);
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(&title).strong().size(13.0));
-                            if let Some(preview) = &c.last_message_preview {
-                                ui.label(RichText::new(preview).size(11.5).color(colors::MUTED));
+        let search_q = self.conv_search.trim().to_lowercase();
+        let avail_w = ui.available_width();
+        let left_w = (avail_w * 0.34).clamp(210.0, 290.0);
+
+        ui.horizontal_top(|ui| {
+            // Left column: conversation list
+            ui.allocate_ui(Vec2::new(left_w, 580.0), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.conv_search)
+                        .hint_text("Search conversations…")
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("conv_list_scroll")
+                    .max_height(520.0)
+                    .show(ui, |ui| {
+                        for c in &convs {
+                            let title = c
+                                .name
+                                .clone()
+                                .unwrap_or_else(|| format!("DM {}", &c.id[..c.id.len().min(6)]));
+                            if !search_q.is_empty() && !title.to_lowercase().contains(&search_q) {
+                                continue;
                             }
-                        });
-                        if c.unread_count > 0 {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!(" {} ", c.unread_count))
-                                        .size(11.0)
-                                        .strong()
-                                        .color(Color32::WHITE)
-                                        .background_color(colors::INDIGO),
-                                );
-                            });
+                            let selected = self.selected_conv_id.as_deref() == Some(c.id.as_str());
+                            let resp = egui::Frame::none()
+                                .fill(if selected { colors::INDIGO_SOFT } else { colors::CARD })
+                                .stroke(Stroke::new(
+                                    1.0_f32,
+                                    if selected { colors::INDIGO } else { colors::BORDER_SUBTLE },
+                                ))
+                                .rounding(Rounding::same(10.0))
+                                .inner_margin(Margin::same(9.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        self.draw_avatar(ui, c.avatar_url.as_deref(), &title, 32.0, ctx);
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(&title).strong().size(12.5));
+                                            if let Some(preview) = &c.last_message_preview {
+                                                let short: String = preview.chars().take(28).collect();
+                                                ui.label(RichText::new(short).size(11.0).color(colors::MUTED));
+                                            }
+                                        });
+                                        if c.unread_count > 0 {
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                ui.label(
+                                                    RichText::new(format!(" {} ", c.unread_count))
+                                                        .size(10.5)
+                                                        .strong()
+                                                        .color(Color32::WHITE)
+                                                        .background_color(colors::INDIGO),
+                                                );
+                                            });
+                                        }
+                                    });
+                                })
+                                .response
+                                .interact(Sense::click());
+                            if resp.clicked() {
+                                self.selected_conv_id = Some(c.id.clone());
+                                self.reply_to_msg = None;
+                                // Instant paint from SQLite if cached!
+                                if !self.messages_by_conv.contains_key(&c.id) {
+                                    let cached = self.cache.get_messages(&c.id);
+                                    if !cached.is_empty() {
+                                        self.messages_by_conv.insert(c.id.clone(), cached);
+                                    } else {
+                                        self.messages_loading_conv = Some(c.id.clone());
+                                    }
+                                }
+                                if let Some(tok) = &token_opt {
+                                    self.last_chat_poll = Instant::now();
+                                    self.worker.load_messages(
+                                        self.api(),
+                                        tok.clone(),
+                                        c.id.clone(),
+                                        ctx.clone(),
+                                    );
+                                }
+                            }
+                            ui.add_space(5.0);
                         }
                     });
-                })
-                .response
-                .interact(Sense::click());
-            if resp.clicked() {
-                self.selected_conv_id = Some(c.id.clone());
-            }
-            ui.add_space(6.0);
-        }
+            });
+
+            ui.add_space(10.0);
+
+            // Right column: active conversation messages + composer
+            let right_w = (avail_w - left_w - 18.0).max(260.0);
+            ui.allocate_ui(Vec2::new(right_w, 580.0), |ui| {
+                let Some(active_id) = self.selected_conv_id.clone() else {
+                    ui.label(RichText::new("Select a conversation").color(colors::MUTED));
+                    return;
+                };
+                let active_title = convs
+                    .iter()
+                    .find(|c| c.id == active_id)
+                    .and_then(|c| c.name.clone())
+                    .unwrap_or_else(|| format!("DM {}", &active_id[..active_id.len().min(6)]));
+
+                egui::Frame::none()
+                    .fill(colors::CARD)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&active_title).strong().size(14.0));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let count = self
+                                    .messages_by_conv
+                                    .get(&active_id)
+                                    .map(|m| m.len())
+                                    .unwrap_or(0);
+                                ui.label(
+                                    RichText::new(format!("{} msgs cached", count))
+                                        .size(10.5)
+                                        .color(colors::DIM),
+                                );
+                            });
+                        });
+                        ui.separator();
+
+                        egui::ScrollArea::vertical()
+                            .id_salt(("msg_scroll", &active_id))
+                            .max_height(430.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                let msgs = self
+                                    .messages_by_conv
+                                    .get(&active_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                if msgs.is_empty()
+                                    && self.messages_loading_conv.as_deref() == Some(active_id.as_str())
+                                {
+                                    draw_list_skeleton(ui, 6);
+                                    return;
+                                }
+                                if msgs.is_empty() {
+                                    ui.add_space(20.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new("No messages yet — say hi!")
+                                                .color(colors::MUTED),
+                                        );
+                                    });
+                                    return;
+                                }
+                                for msg in msgs {
+                                    let is_me = !my_id.is_empty() && msg.sender_id == my_id;
+                                    let bubble_fill = if msg.failed {
+                                        Color32::from_rgba_premultiplied(248, 113, 113, 35)
+                                    } else if is_me {
+                                        colors::INDIGO_SOFT
+                                    } else {
+                                        colors::SURFACE
+                                    };
+                                    let border_color = if msg.failed {
+                                        colors::DANGER
+                                    } else if is_me {
+                                        colors::INDIGO
+                                    } else {
+                                        colors::BORDER_SUBTLE
+                                    };
+                                    egui::Frame::none()
+                                        .fill(bubble_fill)
+                                        .stroke(Stroke::new(1.0_f32, border_color))
+                                        .rounding(Rounding::same(10.0))
+                                        .inner_margin(Margin::symmetric(10.0, 7.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let sender = if is_me {
+                                                    "You".to_string()
+                                                } else {
+                                                    msg.sender_name
+                                                        .clone()
+                                                        .unwrap_or_else(|| "Member".to_string())
+                                                };
+                                                ui.label(RichText::new(sender).strong().size(11.5));
+                                                if msg.pending {
+                                                    ui.label(
+                                                        RichText::new("sending…")
+                                                            .size(10.0)
+                                                            .color(colors::CYAN),
+                                                    );
+                                                } else if msg.failed {
+                                                    ui.label(
+                                                        RichText::new("failed")
+                                                            .size(10.0)
+                                                            .color(colors::DANGER),
+                                                    );
+                                                }
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if is_me
+                                                            && !msg.pending
+                                                            && ui
+                                                                .small_button("×")
+                                                                .on_hover_text("Delete")
+                                                                .clicked()
+                                                        {
+                                                            if let Some(tok) = &token_opt {
+                                                                self.worker.delete_message(
+                                                                    self.api(),
+                                                                    tok.clone(),
+                                                                    active_id.clone(),
+                                                                    msg.id.clone(),
+                                                                    ctx.clone(),
+                                                                );
+                                                            }
+                                                        }
+                                                        if ui
+                                                            .small_button("↩")
+                                                            .on_hover_text("Reply")
+                                                            .clicked()
+                                                        {
+                                                            self.reply_to_msg = Some(msg.clone());
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            ui.label(
+                                                RichText::new(&msg.body)
+                                                    .size(13.0)
+                                                    .color(colors::TEXT),
+                                            );
+                                        });
+                                    ui.add_space(5.0);
+                                }
+                            });
+
+                        ui.separator();
+                        if let Some(reply) = self.reply_to_msg.clone() {
+                            ui.horizontal(|ui| {
+                                let preview: String = reply.body.chars().take(50).collect();
+                                ui.label(
+                                    RichText::new(format!("Replying to: {}", preview))
+                                        .size(11.0)
+                                        .color(colors::CYAN),
+                                );
+                                if ui.small_button("Cancel").clicked() {
+                                    self.reply_to_msg = None;
+                                }
+                            });
+                        }
+
+                        let mut trigger_send = false;
+                        ui.horizontal(|ui| {
+                            let input_resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.chat_input)
+                                    .hint_text(format!("Message {}…", active_title))
+                                    .desired_width((ui.available_width() - 78.0).max(120.0)),
+                            );
+                            if input_resp.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                trigger_send = true;
+                                input_resp.request_focus();
+                            }
+                            let can_send = !self.chat_input.trim().is_empty() && token_opt.is_some();
+                            if ui
+                                .add_enabled(
+                                    can_send,
+                                    egui::Button::new("Send").fill(colors::INDIGO),
+                                )
+                                .clicked()
+                            {
+                                trigger_send = true;
+                            }
+                        });
+
+                        if trigger_send && !self.chat_input.trim().is_empty() {
+                            if let Some(tok) = token_opt {
+                                let body = self.chat_input.trim().to_string();
+                                let client_id = format!("tmp_{}", chrono::Utc::now().timestamp_millis());
+                                let reply_id = self.reply_to_msg.as_ref().map(|m| m.id.clone());
+                                self.chat_input.clear();
+                                self.reply_to_msg = None;
+
+                                // Optimistic 0 ms UI append!
+                                self.messages_by_conv
+                                    .entry(active_id.clone())
+                                    .or_default()
+                                    .push(ChatMessage {
+                                        id: client_id.clone(),
+                                        conversation_id: active_id.clone(),
+                                        sender_id: my_id,
+                                        sender_name: Some("You".to_string()),
+                                        body: body.clone(),
+                                        created_at: Some(chrono::Utc::now().to_rfc3339()),
+                                        reply_to_id: reply_id.clone(),
+                                        pending: true,
+                                        ..Default::default()
+                                    });
+                                self.worker.send_message(
+                                    self.api(),
+                                    tok,
+                                    active_id,
+                                    body,
+                                    client_id,
+                                    reply_id,
+                                    ctx.clone(),
+                                );
+                            }
+                        }
+                    });
+            });
+        });
     }
 
     fn draw_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -667,10 +1069,11 @@ impl NebronNativeApp {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!(
-                        "Feed posts: {}  ·  Spaces: {}  ·  Conversations: {}  ·  SQLite: {:.1} KB  ·  Media files: {} ({:.1} KB)",
+                        "Feed posts: {}  ·  Spaces: {}  ·  Conversations: {}  ·  Messages: {}  ·  SQLite: {:.1} KB  ·  Media: {} ({:.1} KB)",
                         stats.feed_entries,
                         stats.spaces_entries,
                         stats.conversations_entries,
+                        stats.messages_entries,
                         stats.db_bytes as f64 / 1024.0,
                         stats.media_files,
                         stats.media_bytes as f64 / 1024.0,

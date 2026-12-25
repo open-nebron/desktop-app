@@ -1,5 +1,5 @@
 use crate::models::{
-    CacheStats, ConversationItem, NativeSettings, PostItem, SpaceItem, StoredSession,
+    CacheStats, ChatMessage, ConversationItem, NativeSettings, PostItem, SpaceItem, StoredSession,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -102,6 +102,14 @@ impl LocalCache {
                 payload TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS messages_cache (
+                conversation_id TEXT NOT NULL,
+                id TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (conversation_id, id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages_cache(conversation_id, updated_at);
             "#,
         )
         .map_err(|e| e.to_string())?;
@@ -243,6 +251,77 @@ impl LocalCache {
             .unwrap_or_default()
     }
 
+    pub fn set_messages(&self, conversation_id: &str, messages: &[ChatMessage]) {
+        let Ok(mut conn) = self.conn.lock() else {
+            return;
+        };
+        let Ok(tx) = conn.transaction() else {
+            return;
+        };
+        let _ = tx.execute(
+            "DELETE FROM messages_cache WHERE conversation_id = ?1",
+            params![conversation_id],
+        );
+        let now = Self::now_ts();
+        if let Ok(mut stmt) = tx.prepare(
+            "INSERT OR REPLACE INTO messages_cache (conversation_id, id, payload, updated_at) VALUES (?1, ?2, ?3, ?4)",
+        ) {
+            for (idx, m) in messages.iter().enumerate() {
+                if m.id.is_empty() {
+                    continue;
+                }
+                if let Ok(json) = serde_json::to_string(m) {
+                    let _ = stmt.execute(params![conversation_id, m.id, json, now + idx as i64]);
+                }
+            }
+        }
+        let _ = tx.commit();
+    }
+
+    pub fn get_messages(&self, conversation_id: &str) -> Vec<ChatMessage> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT payload FROM messages_cache WHERE conversation_id = ?1 ORDER BY updated_at ASC LIMIT 200",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![conversation_id], |row| row.get::<_, String>(0))
+            .ok()
+            .map(|iter| {
+                iter.flatten()
+                    .filter_map(|s| serde_json::from_str::<ChatMessage>(&s).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn upsert_message(&self, conversation_id: &str, msg: &ChatMessage) {
+        if msg.id.is_empty() {
+            return;
+        }
+        let Ok(conn) = self.conn.lock() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(msg) {
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO messages_cache (conversation_id, id, payload, updated_at) VALUES (?1, ?2, ?3, ?4)",
+                params![conversation_id, msg.id, json, Self::now_ts()],
+            );
+        }
+    }
+
+    pub fn delete_message(&self, conversation_id: &str, message_id: &str) {
+        let Ok(conn) = self.conn.lock() else {
+            return;
+        };
+        let _ = conn.execute(
+            "DELETE FROM messages_cache WHERE conversation_id = ?1 AND id = ?2",
+            params![conversation_id, message_id],
+        );
+    }
+
     pub fn stats(&self) -> CacheStats {
         let mut s = CacheStats::default();
         if let Ok(conn) = self.conn.lock() {
@@ -257,6 +336,9 @@ impl LocalCache {
                 .unwrap_or(0);
             s.conversations_entries = conn
                 .query_row("SELECT COUNT(*) FROM conversations_cache", [], |r| r.get(0))
+                .unwrap_or(0);
+            s.messages_entries = conn
+                .query_row("SELECT COUNT(*) FROM messages_cache", [], |r| r.get(0))
                 .unwrap_or(0);
         }
         s.db_bytes = fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
@@ -276,7 +358,7 @@ impl LocalCache {
     pub fn clear_all(&self) {
         if let Ok(conn) = self.conn.lock() {
             let _ = conn.execute_batch(
-                "DELETE FROM kv_cache; DELETE FROM feed_cache; DELETE FROM spaces_cache; DELETE FROM conversations_cache;",
+                "DELETE FROM kv_cache; DELETE FROM feed_cache; DELETE FROM spaces_cache; DELETE FROM conversations_cache; DELETE FROM messages_cache;",
             );
         }
         if let Ok(read) = fs::read_dir(media_cache_dir()) {

@@ -1,6 +1,6 @@
 use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
-use crate::models::{ChannelItem, ConversationItem, PostItem, SpaceItem, UserProfile};
+use crate::models::{ChannelItem, ChatMessage, ConversationItem, PostItem, SpaceItem, UserProfile};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,6 +22,24 @@ pub enum WorkerEvent {
         channels: Vec<ChannelItem>,
     },
     ConversationsLoaded(Vec<ConversationItem>),
+    MessagesLoaded {
+        conversation_id: String,
+        messages: Vec<ChatMessage>,
+    },
+    MessageSent {
+        conversation_id: String,
+        client_id: String,
+        message: ChatMessage,
+    },
+    MessageSendFailed {
+        conversation_id: String,
+        client_id: String,
+        error: String,
+    },
+    MessageDeleted {
+        conversation_id: String,
+        message_id: String,
+    },
     ImageLoaded {
         url: String,
         rgba: Vec<u8>,
@@ -124,6 +142,16 @@ impl BackgroundWorker {
             }
             if let Ok(convs) = conv_res {
                 cache.set_conversations(&convs);
+                // Background preload messages for the top 3 conversations so opening DMs is instant (0 ms)
+                for conv in convs.iter().take(3) {
+                    if let Ok(msgs) = api.fetch_messages(&token, &conv.id).await {
+                        cache.set_messages(&conv.id, &msgs);
+                        let _ = tx.send(WorkerEvent::MessagesLoaded {
+                            conversation_id: conv.id.clone(),
+                            messages: msgs,
+                        });
+                    }
+                }
                 let _ = tx.send(WorkerEvent::ConversationsLoaded(convs));
             }
             let _ = tx.send(WorkerEvent::SyncFinished("Synced".to_string()));
@@ -149,6 +177,91 @@ impl BackgroundWorker {
                 }
             }
             ctx.request_repaint();
+        });
+    }
+
+    pub fn load_messages(
+        &self,
+        api: NebronApi,
+        token: String,
+        conversation_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        let cache = self.cache.clone();
+        self.rt.spawn(async move {
+            match api.fetch_messages(&token, &conversation_id).await {
+                Ok(messages) => {
+                    cache.set_messages(&conversation_id, &messages);
+                    let _ = tx.send(WorkerEvent::MessagesLoaded {
+                        conversation_id,
+                        messages,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::Error(format!("Messages: {}", e)));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn send_message(
+        &self,
+        api: NebronApi,
+        token: String,
+        conversation_id: String,
+        body: String,
+        client_id: String,
+        reply_to_id: Option<String>,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        let cache = self.cache.clone();
+        self.rt.spawn(async move {
+            match api
+                .send_message(&token, &conversation_id, &body, &client_id, reply_to_id.as_deref())
+                .await
+            {
+                Ok(message) => {
+                    cache.upsert_message(&conversation_id, &message);
+                    let _ = tx.send(WorkerEvent::MessageSent {
+                        conversation_id,
+                        client_id,
+                        message,
+                    });
+                }
+                Err(error) => {
+                    let _ = tx.send(WorkerEvent::MessageSendFailed {
+                        conversation_id,
+                        client_id,
+                        error,
+                    });
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn delete_message(
+        &self,
+        api: NebronApi,
+        token: String,
+        conversation_id: String,
+        message_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        let cache = self.cache.clone();
+        self.rt.spawn(async move {
+            if api.delete_message(&token, &conversation_id, &message_id).await.is_ok() {
+                cache.delete_message(&conversation_id, &message_id);
+                let _ = tx.send(WorkerEvent::MessageDeleted {
+                    conversation_id,
+                    message_id,
+                });
+                ctx.request_repaint();
+            }
         });
     }
 

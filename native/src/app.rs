@@ -2,8 +2,8 @@ use crate::api::{create_browser_pkce_auth, extract_code_from_input, NebronApi, P
 use crate::cache::{clear_session, load_session, load_settings, save_session, save_settings, LocalCache};
 use crate::ipc::start_ipc_listener;
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, NativeSettings, PostItem, Route, SpaceItem,
-    StoredSession, UserProfile,
+    ChannelItem, ChatMessage, ConversationItem, MentionItem, NativeSettings, PostItem, Route,
+    SpaceItem, SpaceMember, StoredSession, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -35,7 +35,12 @@ pub struct NebronNativeApp {
     spaces_loading: bool,
     selected_space_id: Option<String>,
     channels_by_space: HashMap<String, Vec<ChannelItem>>,
+    members_by_space: HashMap<String, Vec<SpaceMember>>,
     selected_channel_id: Option<String>,
+    channel_chat_input: String,
+    mentions: Vec<MentionItem>,
+    mentions_loading: bool,
+    last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
     selected_conv_id: Option<String>,
@@ -83,6 +88,23 @@ impl NebronNativeApp {
         let conversations_loading = cached_convs.is_empty();
         let first_space = cached_spaces.first().map(|s| s.id.clone());
         let first_conv = cached_convs.first().map(|c| c.id.clone());
+        let mut channels_by_space = HashMap::new();
+        let mut members_by_space = HashMap::new();
+        for s in cached_spaces.iter().take(5) {
+            let ch = cache.get_channels(&s.id);
+            if !ch.is_empty() {
+                channels_by_space.insert(s.id.clone(), ch);
+            }
+            let mem = cache.get_members(&s.id);
+            if !mem.is_empty() {
+                members_by_space.insert(s.id.clone(), mem);
+            }
+        }
+        let first_channel = first_space
+            .as_ref()
+            .and_then(|sid| channels_by_space.get(sid))
+            .and_then(|chs| chs.first())
+            .map(|c| c.id.clone());
 
         let mut app = Self {
             settings_server_input: settings.server_url.clone(),
@@ -103,8 +125,13 @@ impl NebronNativeApp {
             spaces: cached_spaces,
             spaces_loading,
             selected_space_id: first_space,
-            channels_by_space: HashMap::new(),
-            selected_channel_id: None,
+            channels_by_space,
+            members_by_space,
+            selected_channel_id: first_channel,
+            channel_chat_input: String::new(),
+            mentions: Vec::new(),
+            mentions_loading: true,
+            last_space_poll: Instant::now(),
             conversations: cached_convs,
             conversations_loading,
             selected_conv_id: first_conv,
@@ -167,6 +194,7 @@ impl NebronNativeApp {
         };
         self.sync_label = "Syncing…".to_string();
         self.worker.preload_all(self.api(), token.clone(), ctx.clone());
+        self.worker.load_mentions(self.api(), token.clone(), ctx.clone());
         if let Some(sid) = self.selected_space_id.clone() {
             self.worker.load_channels(self.api(), token, sid, ctx.clone());
         }
@@ -239,9 +267,25 @@ impl NebronNativeApp {
                     if self.selected_space_id.as_deref() == Some(space_id.as_str())
                         && self.selected_channel_id.is_none()
                     {
-                        self.selected_channel_id = channels.first().map(|c| c.id.clone());
+                        self.selected_channel_id = channels
+                            .iter()
+                            .find(|c| c.kind != "voice")
+                            .or_else(|| channels.first())
+                            .map(|c| c.id.clone());
                     }
                     self.channels_by_space.insert(space_id, channels);
+                }
+                WorkerEvent::MembersLoaded { space_id, members } => {
+                    self.members_by_space.insert(space_id, members);
+                }
+                WorkerEvent::MentionsLoaded(items) => {
+                    self.mentions = items;
+                    self.mentions_loading = false;
+                }
+                WorkerEvent::MentionsMarkedRead => {
+                    for m in &mut self.mentions {
+                        m.read = true;
+                    }
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -609,87 +653,487 @@ impl NebronNativeApp {
     }
 
     fn draw_spaces(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(RichText::new("Spaces").size(20.0).strong());
-        ui.add_space(6.0);
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        let my_id = self
+            .session
+            .as_ref()
+            .and_then(|s| s.user.as_ref())
+            .map(|u| u.user_id.clone())
+            .unwrap_or_default();
 
         if self.spaces_loading && self.spaces.is_empty() {
+            ui.label(RichText::new("Spaces").size(20.0).strong());
+            ui.add_space(6.0);
             draw_list_skeleton(ui, 6);
             return;
         }
-
         if self.spaces.is_empty() {
+            ui.label(RichText::new("Spaces").size(20.0).strong());
             ui.label(RichText::new("No spaces loaded yet.").color(colors::MUTED));
             return;
         }
 
-        let spaces = self.spaces.clone();
-        ui.columns(2, |cols| {
-            cols[0].vertical(|ui| {
-                ui.label(RichText::new("YOUR SPACES").size(10.5).strong().color(colors::MUTED));
-                ui.add_space(4.0);
-                for s in &spaces {
-                    let selected = self.selected_space_id.as_deref() == Some(s.id.as_str());
-                    let resp = egui::Frame::none()
-                        .fill(if selected { colors::INDIGO_SOFT } else { colors::CARD })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if selected { colors::INDIGO } else { colors::BORDER_SUBTLE },
-                        ))
-                        .rounding(Rounding::same(10.0))
-                        .inner_margin(Margin::same(10.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                self.draw_avatar(ui, s.icon_url.as_deref(), &s.name, 32.0, ctx);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&s.name).strong().size(13.0));
-                                    ui.label(
-                                        RichText::new(format!("{} members", s.member_count))
-                                            .size(11.0)
-                                            .color(colors::MUTED),
-                                    );
-                                });
-                            });
-                        })
-                        .response
-                        .interact(Sense::click());
-                    if resp.clicked() {
-                        self.selected_space_id = Some(s.id.clone());
-                        self.selected_channel_id = None;
-                        if let Some(sess) = &self.session {
-                            self.worker.load_channels(
+        let space = self
+            .selected_space_id
+            .as_ref()
+            .and_then(|sid| self.spaces.iter().find(|s| s.id == *sid))
+            .cloned()
+            .unwrap_or_else(|| self.spaces[0].clone());
+        let space_id = space.id.clone();
+
+        // Ensure channels & members are hydrated from cache/network
+        if !self.channels_by_space.contains_key(&space_id) {
+            let cached = self.cache.get_channels(&space_id);
+            if !cached.is_empty() {
+                self.channels_by_space.insert(space_id.clone(), cached);
+            }
+            if let Some(tok) = &token_opt {
+                self.worker
+                    .load_channels(self.api(), tok.clone(), space_id.clone(), ctx.clone());
+            }
+        }
+        if !self.members_by_space.contains_key(&space_id) {
+            let cached_m = self.cache.get_members(&space_id);
+            if !cached_m.is_empty() {
+                self.members_by_space.insert(space_id.clone(), cached_m);
+            }
+        }
+
+        let channels = self
+            .channels_by_space
+            .get(&space_id)
+            .cloned()
+            .unwrap_or_default();
+        let active_ch = self
+            .selected_channel_id
+            .as_ref()
+            .and_then(|cid| channels.iter().find(|c| c.id == *cid))
+            .cloned()
+            .or_else(|| channels.iter().find(|c| c.kind != "voice").cloned())
+            .or_else(|| channels.first().cloned());
+
+        let active_conv_id = active_ch
+            .as_ref()
+            .and_then(|c| c.conversation_id.clone())
+            .filter(|s| !s.is_empty());
+
+        // Live 3s poll for active channel messages
+        if let (Some(conv_id), Some(tok)) = (active_conv_id.clone(), token_opt.clone()) {
+            if self.last_space_poll.elapsed() > Duration::from_secs(3) {
+                self.last_space_poll = Instant::now();
+                self.worker
+                    .load_messages(self.api(), tok, conv_id, ctx.clone());
+            }
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&space.name).size(19.0).strong());
+            ui.label(
+                RichText::new(format!("{} members", space.member_count))
+                    .size(11.5)
+                    .color(colors::MUTED),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Sync").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_channels(
+                            self.api(),
+                            tok.clone(),
+                            space_id.clone(),
+                            ctx.clone(),
+                        );
+                        if let Some(conv_id) = &active_conv_id {
+                            self.worker.load_messages(
                                 self.api(),
-                                sess.access_token.clone(),
-                                s.id.clone(),
+                                tok.clone(),
+                                conv_id.clone(),
                                 ctx.clone(),
                             );
                         }
                     }
-                    ui.add_space(6.0);
                 }
             });
+        });
+        ui.add_space(6.0);
 
-            cols[1].vertical(|ui| {
-                ui.label(RichText::new("CHANNELS").size(10.5).strong().color(colors::MUTED));
-                ui.add_space(4.0);
-                if let Some(sid) = &self.selected_space_id {
-                    if let Some(channels) = self.channels_by_space.get(sid) {
-                        for ch in channels {
-                            let active = self.selected_channel_id.as_deref() == Some(ch.id.as_str());
-                            let prefix = if ch.kind == "voice" { "🔊" } else { "#" };
-                            if ui
-                                .selectable_label(active, format!("{}  {}", prefix, ch.name))
-                                .clicked()
-                            {
-                                self.selected_channel_id = Some(ch.id.clone());
+        let avail_w = ui.available_width();
+        let ch_w = 190.0_f32.min(avail_w * 0.25);
+        let mem_w = 185.0_f32.min(avail_w * 0.23);
+        let chat_w = (avail_w - ch_w - mem_w - 24.0).max(240.0);
+
+        ui.horizontal_top(|ui| {
+            // Pane 1: Channels
+            ui.allocate_ui(Vec2::new(ch_w, 580.0), |ui| {
+                egui::Frame::none()
+                    .fill(colors::CARD)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("TEXT CHANNELS")
+                                .size(10.0)
+                                .strong()
+                                .color(colors::MUTED),
+                        );
+                        ui.add_space(3.0);
+                        if channels.is_empty() {
+                            draw_list_skeleton(ui, 4);
+                        } else {
+                            for ch in channels.iter().filter(|c| c.kind != "voice") {
+                                let selected = active_ch
+                                    .as_ref()
+                                    .map(|a| a.id == ch.id)
+                                    .unwrap_or(false);
+                                if ui
+                                    .selectable_label(selected, format!("#  {}", ch.name))
+                                    .clicked()
+                                {
+                                    self.selected_channel_id = Some(ch.id.clone());
+                                    if let Some(conv_id) = ch.conversation_id.clone() {
+                                        if !self.messages_by_conv.contains_key(&conv_id) {
+                                            let cached = self.cache.get_messages(&conv_id);
+                                            if !cached.is_empty() {
+                                                self.messages_by_conv
+                                                    .insert(conv_id.clone(), cached);
+                                            }
+                                        }
+                                        if let Some(tok) = &token_opt {
+                                            self.last_space_poll = Instant::now();
+                                            self.worker.load_messages(
+                                                self.api(),
+                                                tok.clone(),
+                                                conv_id,
+                                                ctx.clone(),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            let voice_chs: Vec<&ChannelItem> =
+                                channels.iter().filter(|c| c.kind == "voice").collect();
+                            if !voice_chs.is_empty() {
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("VOICE CHANNELS")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(colors::MUTED),
+                                );
+                                ui.add_space(3.0);
+                                for vc in voice_chs {
+                                    ui.label(
+                                        RichText::new(format!("🔊  {}", vc.name))
+                                            .size(12.5)
+                                            .color(colors::MUTED),
+                                    );
+                                }
                             }
                         }
-                    } else {
-                        draw_list_skeleton(ui, 4);
+                    });
+            });
+
+            ui.add_space(8.0);
+
+            // Pane 2: Active Channel Chat
+            ui.allocate_ui(Vec2::new(chat_w, 580.0), |ui| {
+                egui::Frame::none()
+                    .fill(colors::CARD)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let ch_title = active_ch
+                            .as_ref()
+                            .map(|c| format!("# {}", c.name))
+                            .unwrap_or_else(|| "Select a channel".to_string());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&ch_title).strong().size(14.0));
+                            if let Some(topic) = active_ch.as_ref().and_then(|c| c.topic.as_deref())
+                            {
+                                if !topic.trim().is_empty() {
+                                    ui.label(
+                                        RichText::new(format!("· {}", topic))
+                                            .size(11.0)
+                                            .color(colors::MUTED),
+                                    );
+                                }
+                            }
+                        });
+                        ui.separator();
+
+                        let Some(conv_id) = active_conv_id.clone() else {
+                            ui.add_space(20.0);
+                            ui.label(
+                                RichText::new("Select a text channel to view messages.")
+                                    .color(colors::MUTED),
+                            );
+                            return;
+                        };
+
+                        egui::ScrollArea::vertical()
+                            .id_salt(("space_msg_scroll", &conv_id))
+                            .max_height(430.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                let msgs = self
+                                    .messages_by_conv
+                                    .get(&conv_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                if msgs.is_empty() {
+                                    ui.add_space(16.0);
+                                    ui.label(
+                                        RichText::new("No messages in this channel yet.")
+                                            .color(colors::MUTED),
+                                    );
+                                    return;
+                                }
+                                for msg in msgs {
+                                    let is_me = !my_id.is_empty() && msg.sender_id == my_id;
+                                    ui.horizontal(|ui| {
+                                        let sender = if is_me {
+                                            "You".to_string()
+                                        } else {
+                                            msg.sender_name
+                                                .clone()
+                                                .unwrap_or_else(|| "Member".to_string())
+                                        };
+                                        ui.label(
+                                            RichText::new(sender)
+                                                .strong()
+                                                .size(12.0)
+                                                .color(if is_me {
+                                                    colors::CYAN
+                                                } else {
+                                                    colors::TEXT
+                                                }),
+                                        );
+                                        if msg.pending {
+                                            ui.label(
+                                                RichText::new("sending…")
+                                                    .size(10.0)
+                                                    .color(colors::CYAN),
+                                            );
+                                        }
+                                    });
+                                    ui.label(
+                                        RichText::new(&msg.body)
+                                            .size(13.0)
+                                            .color(colors::TEXT_SECONDARY),
+                                    );
+                                    ui.add_space(6.0);
+                                }
+                            });
+
+                        ui.separator();
+                        let mut trigger_send = false;
+                        ui.horizontal(|ui| {
+                            let inp = ui.add(
+                                egui::TextEdit::singleline(&mut self.channel_chat_input)
+                                    .hint_text(format!("Message {}…", ch_title))
+                                    .desired_width((ui.available_width() - 78.0).max(120.0)),
+                            );
+                            if inp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                trigger_send = true;
+                                inp.request_focus();
+                            }
+                            let can_send =
+                                !self.channel_chat_input.trim().is_empty() && token_opt.is_some();
+                            if ui
+                                .add_enabled(
+                                    can_send,
+                                    egui::Button::new("Send").fill(colors::INDIGO),
+                                )
+                                .clicked()
+                            {
+                                trigger_send = true;
+                            }
+                        });
+                        if trigger_send && !self.channel_chat_input.trim().is_empty() {
+                            if let Some(tok) = token_opt.clone() {
+                                let body = self.channel_chat_input.trim().to_string();
+                                let client_id =
+                                    format!("tmp_{}", chrono::Utc::now().timestamp_millis());
+                                self.channel_chat_input.clear();
+                                self.messages_by_conv
+                                    .entry(conv_id.clone())
+                                    .or_default()
+                                    .push(ChatMessage {
+                                        id: client_id.clone(),
+                                        conversation_id: conv_id.clone(),
+                                        sender_id: my_id.clone(),
+                                        sender_name: Some("You".to_string()),
+                                        body: body.clone(),
+                                        created_at: Some(chrono::Utc::now().to_rfc3339()),
+                                        pending: true,
+                                        ..Default::default()
+                                    });
+                                self.worker.send_message(
+                                    self.api(),
+                                    tok,
+                                    conv_id,
+                                    body,
+                                    client_id,
+                                    None,
+                                    ctx.clone(),
+                                );
+                            }
+                        }
+                    });
+            });
+
+            ui.add_space(8.0);
+
+            // Pane 3: Members sidebar
+            ui.allocate_ui(Vec2::new(mem_w, 580.0), |ui| {
+                egui::Frame::none()
+                    .fill(colors::CARD)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let members = self
+                            .members_by_space
+                            .get(&space_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        ui.label(
+                            RichText::new(format!("MEMBERS — {}", members.len()))
+                                .size(10.0)
+                                .strong()
+                                .color(colors::MUTED),
+                        );
+                        ui.add_space(4.0);
+                        if members.is_empty() {
+                            draw_list_skeleton(ui, 4);
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("mem_scroll", &space_id))
+                                .max_height(520.0)
+                                .show(ui, |ui| {
+                                    for m in members.iter().take(60) {
+                                        ui.horizontal(|ui| {
+                                            let dot_color = if m.is_online {
+                                                colors::EMERALD
+                                            } else {
+                                                colors::DIM
+                                            };
+                                            let (drect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(8.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                drect.center(),
+                                                4.0,
+                                                dot_color,
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(m.label())
+                                                        .size(12.0)
+                                                        .color(colors::TEXT_SECONDARY),
+                                                );
+                                                if let Some(rn) = &m.role_name {
+                                                    ui.label(
+                                                        RichText::new(rn)
+                                                            .size(10.0)
+                                                            .color(colors::DIM),
+                                                    );
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(3.0);
+                                    }
+                                });
+                        }
+                    });
+            });
+        });
+    }
+
+    fn draw_mentions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Mentions").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Mark all read").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.mark_mentions_read(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_mentions(self.api(), tok.clone(), ctx.clone());
                     }
                 }
             });
         });
+        ui.add_space(8.0);
+
+        if self.mentions_loading && self.mentions.is_empty() {
+            draw_list_skeleton(ui, 5);
+            return;
+        }
+        if self.mentions.is_empty() {
+            ui.label(RichText::new("You're all caught up — no space mentions!").color(colors::MUTED));
+            return;
+        }
+
+        let items = self.mentions.clone();
+        for m in items {
+            egui::Frame::none()
+                .fill(if m.read { colors::CARD } else { colors::INDIGO_SOFT })
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    if m.read { colors::BORDER_SUBTLE } else { colors::INDIGO },
+                ))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(m.sender_name.as_deref().unwrap_or("Someone"))
+                                .strong()
+                                .size(13.0),
+                        );
+                        if !m.read {
+                            ui.label(RichText::new("NEW").size(9.5).strong().color(colors::CYAN));
+                        }
+                        if let Some(ts) = &m.created_at {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(RichText::new(ts).size(10.5).color(colors::DIM));
+                            });
+                        }
+                    });
+                    if !m.body.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(&m.body).size(13.0).color(colors::TEXT_SECONDARY));
+                    }
+                    if let (Some(sid), Some(cid)) = (m.space_id.clone(), m.channel_id.clone()) {
+                        ui.add_space(4.0);
+                        if ui.small_button("Open channel →").clicked() {
+                            self.selected_space_id = Some(sid);
+                            self.selected_channel_id = Some(cid);
+                            self.route = Route::Spaces;
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+        }
     }
 
     fn draw_messages(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1338,7 +1782,7 @@ impl eframe::App for NebronNativeApp {
                         Route::Live => self.draw_phase_placeholder(ui, "Live", "Phase 5 (Media & Video)"),
                         Route::Saved => self.draw_phase_placeholder(ui, "Saved", "Phase 4 (Social)"),
                         Route::Explore => self.draw_phase_placeholder(ui, "Explore", "Phase 4 (Social)"),
-                        Route::Mentions => self.draw_phase_placeholder(ui, "Mentions", "Phase 3 (Spaces)"),
+                        Route::Mentions => self.draw_mentions(ui, ctx),
                         Route::Calls => self.draw_phase_placeholder(ui, "Calls", "Phase 6 (Voice & Video)"),
                         Route::Profile => self.draw_phase_placeholder(ui, "Profile", "Phase 4 (Social)"),
                     }

@@ -1,4 +1,7 @@
-use crate::models::{ChannelItem, ChatMessage, ConversationItem, PostItem, SpaceItem, UserProfile};
+use crate::models::{
+    ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
+    UserProfile,
+};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
@@ -388,6 +391,150 @@ impl NebronApi {
             .client
             .delete(&url)
             .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub async fn fetch_space_members(
+        &self,
+        token: &str,
+        space_id: &str,
+    ) -> Result<Vec<SpaceMember>, String> {
+        let url = format!("{}/api/spaces/spaces/{}/members?limit=100", self.base_url, space_id);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("members")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let user_id = item
+                            .get("userId")
+                            .or_else(|| item.pointer("/user/userId"))
+                            .or_else(|| item.pointer("/user/id"))
+                            .or_else(|| item.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if user_id.is_empty() {
+                            return None;
+                        }
+                        let username = item
+                            .get("username")
+                            .or_else(|| item.pointer("/user/username"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let display_name = item
+                            .get("nickname")
+                            .or_else(|| item.get("displayName"))
+                            .or_else(|| item.pointer("/user/displayName"))
+                            .or_else(|| item.pointer("/user/name"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let avatar_url = item
+                            .get("avatarUrl")
+                            .or_else(|| item.pointer("/user/avatarUrl"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let is_online = item
+                            .get("isOnline")
+                            .or_else(|| item.pointer("/presence/online"))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let role_name = item
+                            .pointer("/roles/0/name")
+                            .or_else(|| item.get("role"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        Some(SpaceMember {
+                            user_id,
+                            username,
+                            display_name,
+                            avatar_url,
+                            is_online,
+                            role_name,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_mentions(&self, token: &str) -> Result<Vec<MentionItem>, String> {
+        let url = format!("{}/api/chat/users/me/mentions?limit=30", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("mentions")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let mut m = serde_json::from_value::<MentionItem>(item.clone()).ok()?;
+                        if m.sender_name.is_none() {
+                            m.sender_name = item
+                                .pointer("/sender/displayName")
+                                .or_else(|| item.pointer("/sender/username"))
+                                .or_else(|| item.get("authorName"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                        }
+                        if m.body.is_empty() {
+                            m.body = item
+                                .get("body")
+                                .or_else(|| item.get("preview"))
+                                .or_else(|| item.pointer("/message/body"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                        }
+                        Some(m)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn mark_mentions_read(&self, token: &str) -> Result<(), String> {
+        let url = format!("{}/api/chat/users/me/mentions/read", self.base_url);
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "all": true }))
             .send()
             .await
             .map_err(|e| e.to_string())?;

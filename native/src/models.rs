@@ -218,6 +218,61 @@ pub struct ChannelItem {
     pub kind: String,
     #[serde(default)]
     pub topic: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceMember {
+    #[serde(alias = "id", alias = "_id", default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub is_online: bool,
+    #[serde(default)]
+    pub role_name: Option<String>,
+}
+
+impl SpaceMember {
+    pub fn label(&self) -> String {
+        self.display_name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if !self.username.is_empty() {
+                    self.username.clone()
+                } else {
+                    "Member".to_string()
+                }
+            })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub space_id: Option<String>,
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    #[serde(alias = "content", default)]
+    pub body: String,
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

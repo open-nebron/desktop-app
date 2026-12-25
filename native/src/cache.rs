@@ -1,5 +1,6 @@
 use crate::models::{
-    CacheStats, ChatMessage, ConversationItem, NativeSettings, PostItem, SpaceItem, StoredSession,
+    CacheStats, ChannelItem, ChatMessage, ConversationItem, NativeSettings, PostItem, SpaceItem,
+    SpaceMember, StoredSession,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -110,6 +111,16 @@ impl LocalCache {
                 PRIMARY KEY (conversation_id, id)
             );
             CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages_cache(conversation_id, updated_at);
+            CREATE TABLE IF NOT EXISTS channels_cache (
+                space_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS members_cache (
+                space_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             "#,
         )
         .map_err(|e| e.to_string())?;
@@ -312,6 +323,58 @@ impl LocalCache {
         }
     }
 
+    pub fn set_channels(&self, space_id: &str, channels: &[ChannelItem]) {
+        let Ok(conn) = self.conn.lock() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(channels) {
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO channels_cache (space_id, payload, updated_at) VALUES (?1, ?2, ?3)",
+                params![space_id, json, Self::now_ts()],
+            );
+        }
+    }
+
+    pub fn get_channels(&self, space_id: &str) -> Vec<ChannelItem> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        conn.query_row(
+            "SELECT payload FROM channels_cache WHERE space_id = ?1",
+            params![space_id],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+    }
+
+    pub fn set_members(&self, space_id: &str, members: &[SpaceMember]) {
+        let Ok(conn) = self.conn.lock() else {
+            return;
+        };
+        if let Ok(json) = serde_json::to_string(members) {
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO members_cache (space_id, payload, updated_at) VALUES (?1, ?2, ?3)",
+                params![space_id, json, Self::now_ts()],
+            );
+        }
+    }
+
+    pub fn get_members(&self, space_id: &str) -> Vec<SpaceMember> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        conn.query_row(
+            "SELECT payload FROM members_cache WHERE space_id = ?1",
+            params![space_id],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+    }
+
     pub fn delete_message(&self, conversation_id: &str, message_id: &str) {
         let Ok(conn) = self.conn.lock() else {
             return;
@@ -358,7 +421,7 @@ impl LocalCache {
     pub fn clear_all(&self) {
         if let Ok(conn) = self.conn.lock() {
             let _ = conn.execute_batch(
-                "DELETE FROM kv_cache; DELETE FROM feed_cache; DELETE FROM spaces_cache; DELETE FROM conversations_cache; DELETE FROM messages_cache;",
+                "DELETE FROM kv_cache; DELETE FROM feed_cache; DELETE FROM spaces_cache; DELETE FROM conversations_cache; DELETE FROM messages_cache; DELETE FROM channels_cache; DELETE FROM members_cache;",
             );
         }
         if let Ok(read) = fs::read_dir(media_cache_dir()) {

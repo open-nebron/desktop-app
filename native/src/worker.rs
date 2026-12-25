@@ -1,6 +1,9 @@
 use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
-use crate::models::{ChannelItem, ChatMessage, ConversationItem, PostItem, SpaceItem, UserProfile};
+use crate::models::{
+    ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
+    UserProfile,
+};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -21,6 +24,12 @@ pub enum WorkerEvent {
         space_id: String,
         channels: Vec<ChannelItem>,
     },
+    MembersLoaded {
+        space_id: String,
+        members: Vec<SpaceMember>,
+    },
+    MentionsLoaded(Vec<MentionItem>),
+    MentionsMarkedRead,
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -167,16 +176,47 @@ impl BackgroundWorker {
         ctx: egui::Context,
     ) {
         let tx = self.tx.clone();
+        let cache = self.cache.clone();
         self.rt.spawn(async move {
-            match api.fetch_channels(&token, &space_id).await {
-                Ok(channels) => {
-                    let _ = tx.send(WorkerEvent::ChannelsLoaded { space_id, channels });
-                }
-                Err(e) => {
-                    let _ = tx.send(WorkerEvent::Error(format!("Channels: {}", e)));
-                }
+            let api_m = api.clone();
+            let tok_m = token.clone();
+            let sid_m = space_id.clone();
+            let (ch_res, mem_res) = tokio::join!(
+                api.fetch_channels(&token, &space_id),
+                api_m.fetch_space_members(&tok_m, &sid_m),
+            );
+            if let Ok(channels) = ch_res {
+                cache.set_channels(&space_id, &channels);
+                let _ = tx.send(WorkerEvent::ChannelsLoaded { space_id, channels });
+            }
+            if let Ok(members) = mem_res {
+                cache.set_members(&sid_m, &members);
+                let _ = tx.send(WorkerEvent::MembersLoaded {
+                    space_id: sid_m,
+                    members,
+                });
             }
             ctx.request_repaint();
+        });
+    }
+
+    pub fn load_mentions(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(items) = api.fetch_mentions(&token).await {
+                let _ = tx.send(WorkerEvent::MentionsLoaded(items));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn mark_mentions_read(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if api.mark_mentions_read(&token).await.is_ok() {
+                let _ = tx.send(WorkerEvent::MentionsMarkedRead);
+                ctx.request_repaint();
+            }
         });
     }
 

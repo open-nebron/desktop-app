@@ -518,6 +518,54 @@ impl NebronNativeApp {
         }
     }
 
+    fn draw_avatar_clickable(
+        &mut self,
+        ui: &mut egui::Ui,
+        url: Option<&str>,
+        initials_source: &str,
+        size: f32,
+        ctx: &egui::Context,
+    ) -> bool {
+        if let Some(u) = url {
+            if let Some(tex) = self.textures.get(u) {
+                let img = egui::Image::from_texture(tex)
+                    .fit_to_exact_size(Vec2::splat(size))
+                    .rounding(Rounding::same(size * 0.5))
+                    .sense(Sense::click());
+                return ui
+                    .add(img)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+            }
+            self.worker.request_image(
+                self.api(),
+                u.to_string(),
+                self.settings.cache_media_on_disk,
+                ctx.clone(),
+            );
+        }
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+        ui.painter().circle_filled(rect.center(), size * 0.5, colors::INDIGO_SOFT);
+        ui.painter().circle_stroke(
+            rect.center(),
+            size * 0.5,
+            Stroke::new(1.0_f32, colors::INDIGO),
+        );
+        let initial = initials_source
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "N".to_string());
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            initial,
+            egui::FontId::proportional(size * 0.42),
+            colors::TEXT,
+        );
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
     fn draw_avatar(
         &mut self,
         ui: &mut egui::Ui,
@@ -989,15 +1037,23 @@ impl NebronNativeApp {
                             ui.set_width(inner_w);
                             ui.horizontal(|ui| {
                                 let author = post.display_author();
-                                self.draw_avatar(ui, post.avatar_url(), &author, 36.0, ctx);
+                                let pfp_clicked = self.draw_avatar_clickable(
+                                    ui,
+                                    post.avatar_url(),
+                                    &author,
+                                    36.0,
+                                    ctx,
+                                );
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
-                                        let author_resp = ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&author).strong().size(13.5),
+                                        let author_resp = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(&author).strong().size(13.5),
+                                                )
+                                                .sense(Sense::click()),
                                             )
-                                            .sense(Sense::click()),
-                                        );
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
                                         let handle = post.display_handle();
                                         let handle_clicked = if !handle.is_empty() {
                                             ui.add(
@@ -1008,11 +1064,12 @@ impl NebronNativeApp {
                                                 )
                                                 .sense(Sense::click()),
                                             )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                                             .clicked()
                                         } else {
                                             false
                                         };
-                                        if author_resp.clicked() || handle_clicked {
+                                        if pfp_clicked || author_resp.clicked() || handle_clicked {
                                             let uname = post
                                                 .author
                                                 .as_ref()
@@ -1164,7 +1221,7 @@ impl NebronNativeApp {
                                 for s in list.iter().take(5) {
                                     ui.horizontal(|ui| {
                                         let lbl = s.label();
-                                        self.draw_avatar(
+                                        let pfp_clicked = self.draw_avatar_clickable(
                                             ui,
                                             s.avatar_url.as_deref(),
                                             &lbl,
@@ -1173,12 +1230,14 @@ impl NebronNativeApp {
                                         );
                                         let name_clicked = ui
                                             .vertical(|ui| {
-                                                let n = ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(&lbl).strong().size(12.0),
+                                                let n = ui
+                                                    .add(
+                                                        egui::Label::new(
+                                                            RichText::new(&lbl).strong().size(12.0),
+                                                        )
+                                                        .sense(Sense::click()),
                                                     )
-                                                    .sense(Sense::click()),
-                                                );
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
                                                 let u = if !s.username.is_empty() {
                                                     ui.add(
                                                         egui::Label::new(
@@ -1188,6 +1247,7 @@ impl NebronNativeApp {
                                                         )
                                                         .sense(Sense::click()),
                                                     )
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                                                     .clicked()
                                                 } else {
                                                     false
@@ -1195,7 +1255,7 @@ impl NebronNativeApp {
                                                 n.clicked() || u
                                             })
                                             .inner;
-                                        if name_clicked {
+                                        if pfp_clicked || name_clicked {
                                             self.open_user_profile(
                                                 s.username.clone(),
                                                 s.user_id.clone(),

@@ -809,14 +809,12 @@ impl NebronNativeApp {
                                                                         outer.center(),
                                                                         Vec2::splat(48.0),
                                                                     );
-                                                                ui.painter().image(
-                                                                    tex.id(),
+                                                                ui.put(
                                                                     img_rect,
-                                                                    egui::Rect::from_min_max(
-                                                                        egui::pos2(0.0, 0.0),
-                                                                        egui::pos2(1.0, 1.0),
-                                                                    ),
-                                                                    Color32::WHITE,
+                                                                    egui::Image::from_texture(tex)
+                                                                        .fit_to_exact_size(Vec2::splat(48.0))
+                                                                        .rounding(Rounding::same(24.0))
+                                                                        .sense(Sense::hover()),
                                                                 );
                                                             } else {
                                                                 self.worker.request_image(

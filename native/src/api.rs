@@ -255,8 +255,12 @@ impl NebronApi {
         &self,
         token: &str,
         post_id: &str,
+        sort: &str,
     ) -> Result<Vec<CommentItem>, String> {
-        let url = format!("{}/api/core/posts/{}/comments?limit=40", self.base_url, post_id);
+        let url = format!(
+            "{}/api/core/posts/{}/comments?limit=40&sort={}",
+            self.base_url, post_id, sort
+        );
         let res = self
             .client
             .get(&url)

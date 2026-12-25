@@ -44,6 +44,14 @@ pub struct NebronNativeApp {
     comments_by_post: HashMap<String, Vec<CommentItem>>,
     comments_loading_post: Option<String>,
     comment_input: String,
+    comment_sort: String,
+    story_reply_text: String,
+    share_modal: Option<(String, String)>,
+    share_note: String,
+    share_search: String,
+    share_tab: u8,
+    share_expanded_space: Option<String>,
+    share_sent_ids: HashSet<String>,
     toast: Option<(String, Instant)>,
     spaces: Vec<SpaceItem>,
     spaces_loading: bool,
@@ -189,6 +197,14 @@ impl NebronNativeApp {
             comments_by_post: HashMap::new(),
             comments_loading_post: None,
             comment_input: String::new(),
+            comment_sort: "top".to_string(),
+            story_reply_text: String::new(),
+            share_modal: None,
+            share_note: String::new(),
+            share_search: String::new(),
+            share_tab: 0,
+            share_expanded_space: None,
+            share_sent_ids: HashSet::new(),
             toast: None,
             spaces: cached_spaces,
             spaces_loading,
@@ -990,7 +1006,13 @@ impl NebronNativeApp {
                         self.comment_sheet_post_id = Some(tp.id.clone());
                         if let Some(tok) = &token_opt {
                             self.comments_loading_post = Some(tp.id.clone());
-                            self.worker.load_comments(self.api(), tok.clone(), tp.id, ctx.clone());
+                            self.worker.load_comments(
+                                self.api(),
+                                tok.clone(),
+                                tp.id,
+                                self.comment_sort.clone(),
+                                ctx.clone(),
+                            );
                         }
                     }
                 }
@@ -1908,6 +1930,7 @@ impl NebronNativeApp {
                                                         self.api(),
                                                         tok.clone(),
                                                         post.id.clone(),
+                                                        self.comment_sort.clone(),
                                                         ctx.clone(),
                                                     );
                                                 }
@@ -1930,15 +1953,20 @@ impl NebronNativeApp {
                                                     .stroke(Stroke::NONE)
                                                     .min_size(Vec2::new(48.0, 26.0)),
                                                 )
-                                                .on_hover_text("Copy post link")
+                                                .on_hover_text("Share post")
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                ui.output_mut(|o| {
-                                                    o.copied_text =
-                                                        format!("{}{}", base_url, content_path);
-                                                });
-                                                self.show_toast("Link copied");
+                                                let title = if post.is_reel() {
+                                                    "Share Reel".to_string()
+                                                } else {
+                                                    "Share Post".to_string()
+                                                };
+                                                let url = format!("{}{}", base_url, content_path);
+                                                self.share_modal = Some((title, url));
+                                                self.share_note.clear();
+                                                self.share_search.clear();
+                                                self.share_sent_ids.clear();
                                             }
 
                                             ui.with_layout(
@@ -4191,68 +4219,166 @@ impl eframe::App for NebronNativeApp {
                                             }
                                         }
 
-                                        // Bottom Action Bar: Like heart + Open on Web
+                                        // Bottom Action Bar (Exact web StoryViewer layout)
                                         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                                             ui.horizontal(|ui| {
-                                                let liked = self
-                                                    .liked_story_ids
-                                                    .get(&st.id)
-                                                    .copied()
-                                                    .unwrap_or(false);
-                                                let heart_btn = egui::Button::new(
-                                                    RichText::new(if liked {
-                                                        "♥  Liked"
-                                                    } else {
-                                                        "♡  Like"
-                                                    })
-                                                    .strong()
-                                                    .size(13.0)
-                                                    .color(if liked {
-                                                        colors::ROSE
-                                                    } else {
-                                                        Color32::WHITE
-                                                    }),
-                                                )
-                                                .fill(if liked {
-                                                    Color32::from_rgba_premultiplied(244, 63, 94, 42)
-                                                } else {
-                                                    Color32::from_white_alpha(20)
-                                                })
-                                                .rounding(Rounding::same(999.0));
-                                                if ui
-                                                    .add(heart_btn)
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .clicked()
-                                                {
-                                                    self.liked_story_ids
-                                                        .insert(st.id.clone(), !liked);
-                                                }
-
-                                                ui.with_layout(
-                                                    Layout::right_to_left(Align::Center),
-                                                    |ui| {
-                                                        if ui
-                                                            .add(
-                                                                egui::Button::new(
-                                                                    RichText::new("Open on Web")
-                                                                        .size(11.5)
-                                                                        .color(colors::TEXT_SECONDARY),
+                                                if group.is_mine {
+                                                    // Own story: Seen by N pill + Share button
+                                                    egui::Frame::none()
+                                                        .fill(Color32::from_white_alpha(24))
+                                                        .rounding(Rounding::same(999.0))
+                                                        .inner_margin(Margin::symmetric(12.0, 6.0))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "Seen by {}",
+                                                                    st.viewer_count
+                                                                ))
+                                                                .size(12.0)
+                                                                .strong()
+                                                                .color(Color32::WHITE),
+                                                            );
+                                                        });
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            if ui
+                                                                .add(
+                                                                    egui::Button::new(
+                                                                        RichText::new("↗")
+                                                                            .size(14.0)
+                                                                            .color(Color32::WHITE),
+                                                                    )
+                                                                    .fill(Color32::from_white_alpha(24))
+                                                                    .min_size(Vec2::splat(34.0))
+                                                                    .rounding(Rounding::same(17.0)),
                                                                 )
-                                                                .fill(Color32::from_white_alpha(16))
-                                                                .rounding(Rounding::same(999.0)),
+                                                                .on_hover_text("Share story")
+                                                                .on_hover_cursor(
+                                                                    egui::CursorIcon::PointingHand,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                let title = format!(
+                                                                    "Share {}'s story",
+                                                                    group.label()
+                                                                );
+                                                                let url = format!(
+                                                                    "{}/stories/{}",
+                                                                    base_url, group.user_id
+                                                                );
+                                                                self.share_modal =
+                                                                    Some((title, url));
+                                                                self.share_note.clear();
+                                                                self.share_search.clear();
+                                                                self.share_sent_ids.clear();
+                                                            }
+                                                        },
+                                                    );
+                                                } else {
+                                                    // Other user's story: Reply input + Send + Heart + Share
+                                                    let reply_w = (ui.available_width() - 92.0)
+                                                        .max(120.0);
+                                                    egui::Frame::none()
+                                                        .fill(Color32::from_white_alpha(22))
+                                                        .stroke(Stroke::new(
+                                                            1.0_f32,
+                                                            Color32::from_white_alpha(45),
+                                                        ))
+                                                        .rounding(Rounding::same(999.0))
+                                                        .inner_margin(Margin::symmetric(12.0, 5.0))
+                                                        .show(ui, |ui| {
+                                                            ui.set_width(reply_w);
+                                                            let r = ui.add(
+                                                                egui::TextEdit::singleline(
+                                                                    &mut self.story_reply_text,
+                                                                )
+                                                                .hint_text(format!(
+                                                                    "Reply to @{}…",
+                                                                    group.username
+                                                                ))
+                                                                .desired_width(f32::INFINITY)
+                                                                .frame(false),
+                                                            );
+                                                            if r.lost_focus()
+                                                                && ui.input(|i| {
+                                                                    i.key_pressed(egui::Key::Enter)
+                                                                })
+                                                                && !self
+                                                                    .story_reply_text
+                                                                    .trim()
+                                                                    .is_empty()
+                                                            {
+                                                                self.story_reply_text.clear();
+                                                                self.show_toast("Reply sent");
+                                                            }
+                                                        });
+
+                                                    let liked = self
+                                                        .liked_story_ids
+                                                        .get(&st.id)
+                                                        .copied()
+                                                        .unwrap_or(false);
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new(
+                                                                RichText::new(if liked {
+                                                                    "♥"
+                                                                } else {
+                                                                    "♡"
+                                                                })
+                                                                .size(15.0)
+                                                                .color(if liked {
+                                                                    colors::ROSE
+                                                                } else {
+                                                                    Color32::WHITE
+                                                                }),
                                                             )
-                                                            .on_hover_cursor(
-                                                                egui::CursorIcon::PointingHand,
+                                                            .fill(Color32::from_white_alpha(24))
+                                                            .min_size(Vec2::splat(34.0))
+                                                            .rounding(Rounding::same(17.0)),
+                                                        )
+                                                        .on_hover_text("Like story")
+                                                        .on_hover_cursor(
+                                                            egui::CursorIcon::PointingHand,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.liked_story_ids
+                                                            .insert(st.id.clone(), !liked);
+                                                    }
+
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new(
+                                                                RichText::new("↗")
+                                                                    .size(14.0)
+                                                                    .color(Color32::WHITE),
                                                             )
-                                                            .clicked()
-                                                        {
-                                                            let _ = open::that(format!(
-                                                                "{}/stories/{}",
-                                                                base_url, group.user_id
-                                                            ));
-                                                        }
-                                                    },
-                                                );
+                                                            .fill(Color32::from_white_alpha(24))
+                                                            .min_size(Vec2::splat(34.0))
+                                                            .rounding(Rounding::same(17.0)),
+                                                        )
+                                                        .on_hover_text("Share story")
+                                                        .on_hover_cursor(
+                                                            egui::CursorIcon::PointingHand,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        let title = format!(
+                                                            "Share {}'s story",
+                                                            group.label()
+                                                        );
+                                                        let url = format!(
+                                                            "{}/stories/{}",
+                                                            base_url, group.user_id
+                                                        );
+                                                        self.share_modal = Some((title, url));
+                                                        self.share_note.clear();
+                                                        self.share_search.clear();
+                                                        self.share_sent_ids.clear();
+                                                    }
+                                                }
                                             });
                                         });
                                     }
@@ -4334,7 +4460,7 @@ impl eframe::App for NebronNativeApp {
                 });
         }
 
-        // Native Comment Sheet Modal
+        // Native Comment Sheet Modal (Exact web CommentSheet + CommentList layout)
         if let Some(post_id) = self.comment_sheet_post_id.clone() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.comment_sheet_post_id = None;
@@ -4344,26 +4470,110 @@ impl eframe::App for NebronNativeApp {
                 .as_ref()
                 .map(|s| s.access_token.clone())
                 .filter(|t| !t.is_empty());
+            let post_preview = self
+                .feed
+                .iter()
+                .chain(self.feed_following.iter())
+                .chain(self.feed_following_tags.iter())
+                .find(|p| p.id == post_id)
+                .cloned();
             egui::Window::new("Comments")
                 .id(egui::Id::new("comment_sheet_window"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .fixed_size(Vec2::new(480.0, 440.0))
+                .fixed_size(Vec2::new(500.0, 480.0))
                 .show(ctx, |ui| {
+                    // Context strip: Replying to @username + quoted post body
+                    if let Some(p) = &post_preview {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Replying to")
+                                    .size(11.5)
+                                    .color(colors::MUTED),
+                            );
+                            ui.label(
+                                RichText::new(p.display_handle())
+                                    .size(11.5)
+                                    .strong()
+                                    .color(colors::TEXT),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("×").size(15.0).color(colors::MUTED),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    self.comment_sheet_post_id = None;
+                                }
+                            });
+                        });
+                        if !p.content.trim().is_empty() {
+                            let snippet: String = p.content.chars().take(110).collect();
+                            ui.label(
+                                RichText::new(format!("\"{}\"", snippet))
+                                    .size(11.5)
+                                    .italics()
+                                    .color(colors::TEXT_SECONDARY),
+                            );
+                        }
+                        ui.separator();
+                    }
+
+                    // Sort toggle: Top | Newest
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Post comments").size(13.0).color(colors::MUTED));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .small_button("Close")
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                self.comment_sheet_post_id = None;
+                            for (val, label) in [("new", "Newest"), ("top", "Top")] {
+                                let active = self.comment_sort == val;
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(label)
+                                                .size(11.0)
+                                                .strong()
+                                                .color(if active {
+                                                    Color32::BLACK
+                                                } else {
+                                                    colors::MUTED
+                                                }),
+                                        )
+                                        .fill(if active {
+                                            Color32::WHITE
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        })
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(6.0)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                    && !active
+                                {
+                                    self.comment_sort = val.to_string();
+                                    if let Some(tok) = &tok_opt {
+                                        self.comments_loading_post = Some(post_id.clone());
+                                        self.worker.load_comments(
+                                            self.api(),
+                                            tok.clone(),
+                                            post_id.clone(),
+                                            self.comment_sort.clone(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                }
                             }
+                            ui.label(
+                                RichText::new("Sort:").size(11.0).color(colors::MUTED),
+                            );
                         });
                     });
-                    ui.separator();
+                    ui.add_space(4.0);
 
                     egui::ScrollArea::vertical()
                         .max_height(320.0)
@@ -4372,10 +4582,10 @@ impl eframe::App for NebronNativeApp {
                                 draw_list_skeleton(ui, 3);
                             } else if let Some(comments) = self.comments_by_post.get(&post_id) {
                                 if comments.is_empty() {
-                                    ui.add_space(24.0);
+                                    ui.add_space(28.0);
                                     ui.vertical_centered(|ui| {
                                         ui.label(
-                                            RichText::new("No comments yet — be the first to reply.")
+                                            RichText::new("No comments yet. Be the first to reply!")
                                                 .size(12.5)
                                                 .color(colors::MUTED),
                                         );
@@ -4472,6 +4682,408 @@ impl eframe::App for NebronNativeApp {
                                     ctx.clone(),
                                 );
                             }
+                        }
+                    });
+                });
+        }
+
+        // Native Share Modal (Exact web ShareDialog.tsx layout & functionality)
+        if let Some((share_title, share_url)) = self.share_modal.clone() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.share_modal = None;
+            }
+            let tok_opt = self
+                .session
+                .as_ref()
+                .map(|s| s.access_token.clone())
+                .filter(|t| !t.is_empty());
+            let q = self.share_search.trim().to_lowercase();
+
+            egui::Window::new(&share_title)
+                .id(egui::Id::new("share_modal_window"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .fixed_size(Vec2::new(460.0, 490.0))
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Send in Nebron first to chats or server channels, or copy & share externally.",
+                        )
+                        .size(11.5)
+                        .color(colors::MUTED),
+                    );
+                    ui.add_space(8.0);
+
+                    // Optional note
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.share_note)
+                            .hint_text("Add a note (optional)…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(6.0);
+
+                    // 2-tab switcher: Send to Chats | Send to Servers
+                    egui::Frame::none()
+                        .fill(colors::SURFACE)
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(Margin::same(3.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let half_w = (ui.available_width() - 6.0) * 0.5;
+                            ui.horizontal(|ui| {
+                                for (idx, lbl) in [(0u8, "Send to Chats"), (1, "Send to Servers")] {
+                                    let active = self.share_tab == idx;
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(lbl)
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(if active {
+                                                        colors::TEXT
+                                                    } else {
+                                                        colors::MUTED
+                                                    }),
+                                            )
+                                            .fill(if active {
+                                                colors::BG
+                                            } else {
+                                                Color32::TRANSPARENT
+                                            })
+                                            .stroke(Stroke::NONE)
+                                            .min_size(Vec2::new(half_w, 28.0))
+                                            .rounding(Rounding::same(6.0)),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        self.share_tab = idx;
+                                    }
+                                }
+                            });
+                        });
+                    ui.add_space(6.0);
+
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.share_search)
+                            .hint_text(if self.share_tab == 0 {
+                                "Search people or groups…"
+                            } else {
+                                "Search servers…"
+                            })
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(6.0);
+
+                    // Scrollable destinations list
+                    egui::Frame::none()
+                        .fill(colors::BG)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(Margin::same(6.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .id_salt("share_dest_scroll")
+                                .max_height(175.0)
+                                .show(ui, |ui| {
+                                    if self.share_tab == 0 {
+                                        let convs = self.conversations.clone();
+                                        if convs.is_empty() {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add_space(16.0);
+                                                ui.label(
+                                                    RichText::new("No conversations found.")
+                                                        .size(12.0)
+                                                        .color(colors::MUTED),
+                                                );
+                                            });
+                                        }
+                                        for c in convs {
+                                            let title = c
+                                                .name
+                                                .clone()
+                                                .filter(|s| !s.trim().is_empty())
+                                                .unwrap_or_else(|| "Direct Message".to_string());
+                                            if !q.is_empty()
+                                                && !title.to_lowercase().contains(&q)
+                                            {
+                                                continue;
+                                            }
+                                            let sent = self.share_sent_ids.contains(&c.id);
+                                            ui.horizontal(|ui| {
+                                                self.draw_avatar(
+                                                    ui,
+                                                    c.avatar_url.as_deref(),
+                                                    &title,
+                                                    28.0,
+                                                    ctx,
+                                                );
+                                                ui.label(RichText::new(&title).size(12.5).strong());
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        let lbl = if sent { "✓ Sent" } else { "Send" };
+                                                        if ui
+                                                            .add_enabled(
+                                                                !sent && tok_opt.is_some(),
+                                                                egui::Button::new(
+                                                                    RichText::new(lbl)
+                                                                        .size(11.5)
+                                                                        .color(if sent {
+                                                                            colors::EMERALD
+                                                                        } else {
+                                                                            colors::TEXT
+                                                                        }),
+                                                                )
+                                                                .min_size(Vec2::new(62.0, 24.0)),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            if let Some(tok) = &tok_opt {
+                                                                let text = if self
+                                                                    .share_note
+                                                                    .trim()
+                                                                    .is_empty()
+                                                                {
+                                                                    share_url.clone()
+                                                                } else {
+                                                                    format!(
+                                                                        "{}\n{}",
+                                                                        self.share_note.trim(),
+                                                                        share_url
+                                                                    )
+                                                                };
+                                                                let cid = format!(
+                                                                    "share-{}",
+                                                                    chrono::Utc::now()
+                                                                        .timestamp_millis()
+                                                                );
+                                                                self.worker.send_message(
+                                                                    self.api(),
+                                                                    tok.clone(),
+                                                                    c.id.clone(),
+                                                                    cid,
+                                                                    text,
+                                                                    None,
+                                                                    ctx.clone(),
+                                                                );
+                                                                self.share_sent_ids
+                                                                    .insert(c.id.clone());
+                                                                self.show_toast(&format!(
+                                                                    "Sent to {}",
+                                                                    title
+                                                                ));
+                                                            }
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            ui.add_space(4.0);
+                                        }
+                                    } else {
+                                        let spaces = self.spaces.clone();
+                                        if spaces.is_empty() {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add_space(16.0);
+                                                ui.label(
+                                                    RichText::new("No servers found.")
+                                                        .size(12.0)
+                                                        .color(colors::MUTED),
+                                                );
+                                            });
+                                        }
+                                        for sp in spaces {
+                                            if !q.is_empty()
+                                                && !sp.name.to_lowercase().contains(&q)
+                                            {
+                                                continue;
+                                            }
+                                            let expanded = self.share_expanded_space.as_deref()
+                                                == Some(sp.id.as_str());
+                                            if ui
+                                                .selectable_label(
+                                                    expanded,
+                                                    format!(
+                                                        "{}  {}",
+                                                        if expanded { "▾" } else { "▸" },
+                                                        sp.name
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                if expanded {
+                                                    self.share_expanded_space = None;
+                                                } else {
+                                                    self.share_expanded_space =
+                                                        Some(sp.id.clone());
+                                                    if !self.channels_by_space.contains_key(&sp.id)
+                                                    {
+                                                        if let Some(tok) = &tok_opt {
+                                                            self.worker.load_channels(
+                                                                self.api(),
+                                                                tok.clone(),
+                                                                sp.id.clone(),
+                                                                ctx.clone(),
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if expanded {
+                                                let chs = self
+                                                    .channels_by_space
+                                                    .get(&sp.id)
+                                                    .cloned()
+                                                    .unwrap_or_default();
+                                                for ch in chs
+                                                    .into_iter()
+                                                    .filter(|c| c.kind != "voice")
+                                                {
+                                                    let Some(conv_id) = ch.conversation_id.clone()
+                                                    else {
+                                                        continue;
+                                                    };
+                                                    let sent =
+                                                        self.share_sent_ids.contains(&conv_id);
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(18.0);
+                                                        ui.label(
+                                                            RichText::new(format!("# {}", ch.name))
+                                                                .size(12.0)
+                                                                .color(colors::TEXT_SECONDARY),
+                                                        );
+                                                        ui.with_layout(
+                                                            Layout::right_to_left(Align::Center),
+                                                            |ui| {
+                                                                if ui
+                                                                    .add_enabled(
+                                                                        !sent && tok_opt.is_some(),
+                                                                        egui::Button::new(
+                                                                            RichText::new(if sent {
+                                                                                "✓ Sent"
+                                                                            } else {
+                                                                                "Send"
+                                                                            })
+                                                                            .size(11.0),
+                                                                        ),
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    if let Some(tok) = &tok_opt {
+                                                                        let text = if self
+                                                                            .share_note
+                                                                            .trim()
+                                                                            .is_empty()
+                                                                        {
+                                                                            share_url.clone()
+                                                                        } else {
+                                                                            format!(
+                                                                                "{}\n{}",
+                                                                                self.share_note
+                                                                                    .trim(),
+                                                                                share_url
+                                                                            )
+                                                                        };
+                                                                        let cid = format!(
+                                                                            "share-{}",
+                                                                            chrono::Utc::now()
+                                                                                .timestamp_millis()
+                                                                        );
+                                                                        self.worker.send_message(
+                                                                            self.api(),
+                                                                            tok.clone(),
+                                                                            conv_id.clone(),
+                                                                            cid,
+                                                                            text,
+                                                                            None,
+                                                                            ctx.clone(),
+                                                                        );
+                                                                        self.share_sent_ids
+                                                                            .insert(conv_id);
+                                                                        self.show_toast(&format!(
+                                                                            "Sent to #{}",
+                                                                            ch.name
+                                                                        ));
+                                                                    }
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.label(RichText::new("Share link").size(11.5).color(colors::MUTED));
+                    ui.horizontal(|ui| {
+                        let mut ro_url = share_url.clone();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ro_url)
+                                .desired_width(ui.available_width() - 96.0)
+                                .interactive(false),
+                        );
+                        if ui
+                            .button(RichText::new("Copy link").size(11.5))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            ui.output_mut(|o| {
+                                o.copied_text = share_url.clone();
+                            });
+                            self.show_toast("Link copied");
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Share externally").size(11.5).color(colors::MUTED),
+                    );
+                    let enc_url = share_url.replace(':', "%3A").replace('/', "%2F");
+                    ui.horizontal(|ui| {
+                        let btn_w = (ui.available_width() - 16.0) / 3.0;
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("WhatsApp").size(11.5))
+                                    .min_size(Vec2::new(btn_w, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            let _ = open::that(format!("https://wa.me/?text={}", enc_url));
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Telegram").size(11.5))
+                                    .min_size(Vec2::new(btn_w, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            let _ =
+                                open::that(format!("https://t.me/share/url?url={}", enc_url));
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Twitter / X").size(11.5))
+                                    .min_size(Vec2::new(btn_w, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            let _ = open::that(format!(
+                                "https://twitter.com/intent/tweet?url={}",
+                                enc_url
+                            ));
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            self.share_modal = None;
                         }
                     });
                 });

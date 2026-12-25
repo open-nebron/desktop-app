@@ -258,11 +258,15 @@ impl BackgroundWorker {
         api: NebronApi,
         token: String,
         post_id: String,
+        sort: String,
         ctx: egui::Context,
     ) {
         let tx = self.tx.clone();
         self.rt.spawn(async move {
-            let comments = api.fetch_comments(&token, &post_id).await.unwrap_or_default();
+            let comments = api
+                .fetch_comments(&token, &post_id, &sort)
+                .await
+                .unwrap_or_default();
             let _ = tx.send(WorkerEvent::CommentsLoaded { post_id, comments });
             ctx.request_repaint();
         });

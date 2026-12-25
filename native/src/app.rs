@@ -239,11 +239,43 @@ impl NebronNativeApp {
         NebronApi::new(base)
     }
 
+    fn is_token_expired(token: &str) -> bool {
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() != 3 {
+            return false;
+        }
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+        let Ok(bytes) = URL_SAFE_NO_PAD.decode(parts[1]) else {
+            return false;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return false;
+        };
+        let Some(exp) = val.get("exp").and_then(|v| v.as_i64()) else {
+            return false;
+        };
+        exp <= chrono::Utc::now().timestamp() + 30
+    }
+
     fn trigger_sync(&mut self, ctx: &egui::Context) {
-        let Some(token) = self.session.as_ref().map(|s| s.access_token.clone()) else {
+        let Some(sess) = self.session.as_ref() else {
             self.sync_label = "Signed out".to_string();
             return;
         };
+        let token = sess.access_token.clone();
+        if token.is_empty() {
+            return;
+        }
+        if Self::is_token_expired(&token) {
+            if let Some(rt) = sess.refresh_token.clone().filter(|r| !r.is_empty()) {
+                self.sync_label = "Refreshing session…".to_string();
+                self.worker.refresh_session(self.api(), rt, ctx.clone());
+                return;
+            }
+            self.sync_label = "Session expired — Sign out & in".to_string();
+            return;
+        }
         self.sync_label = "Syncing…".to_string();
         self.worker.preload_all(self.api(), token.clone(), ctx.clone());
         self.worker.load_mentions(self.api(), token.clone(), ctx.clone());
@@ -296,6 +328,19 @@ impl NebronNativeApp {
                 WorkerEvent::AuthError(err) => {
                     self.auth_busy = false;
                     self.auth_error = Some(err);
+                }
+                WorkerEvent::TokensRefreshed {
+                    access_token,
+                    refresh_token,
+                } => {
+                    if let Some(s) = &mut self.session {
+                        s.access_token = access_token;
+                        if let Some(rt) = refresh_token {
+                            s.refresh_token = Some(rt);
+                        }
+                        let _ = save_session(s);
+                    }
+                    self.trigger_sync(ctx);
                 }
                 WorkerEvent::MeLoaded(user) => {
                     if let Some(s) = &mut self.session {

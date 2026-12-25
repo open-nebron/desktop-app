@@ -17,6 +17,10 @@ pub enum WorkerEvent {
         user: UserProfile,
     },
     AuthError(String),
+    TokensRefreshed {
+        access_token: String,
+        refresh_token: Option<String>,
+    },
     MeLoaded(UserProfile),
     FeedLoaded(Vec<PostItem>),
     SpacesLoaded(Vec<SpaceItem>),
@@ -104,6 +108,29 @@ impl BackgroundWorker {
             out.push(ev);
         }
         out
+    }
+
+    pub fn refresh_session(
+        &self,
+        api: NebronApi,
+        refresh_token: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match api.refresh_tokens(&refresh_token).await {
+                Ok((access_token, new_refresh)) => {
+                    let _ = tx.send(WorkerEvent::TokensRefreshed {
+                        access_token,
+                        refresh_token: new_refresh,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::Error(format!("Session expired — {}", e)));
+                }
+            }
+            ctx.request_repaint();
+        });
     }
 
     pub fn exchange_oauth(&self, api: NebronApi, code: String, verifier: String, ctx: egui::Context) {

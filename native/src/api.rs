@@ -123,6 +123,35 @@ impl NebronApi {
         Ok((access, refresh))
     }
 
+    pub async fn refresh_tokens(
+        &self,
+        refresh_token: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let url = format!("{}/api/auth/refresh", self.base_url);
+        let res = self
+            .client
+            .post(&url)
+            .json(&serde_json::json!({ "refreshToken": refresh_token }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format!("Refresh failed (HTTP {})", status.as_u16()));
+        }
+        let access = body
+            .get("accessToken")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Missing accessToken in refresh response".to_string())?;
+        let refresh = body
+            .get("refreshToken")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        Ok((access, refresh))
+    }
+
     pub async fn fetch_me(&self, token: &str) -> Result<UserProfile, String> {
         let url = format!("{}/api/core/me", self.base_url);
         let res = self

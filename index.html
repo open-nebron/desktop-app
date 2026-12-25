@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nebron</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div class="card">
+        <img src="/nebron-logo.png" alt="Nebron" class="logo" />
+        <h1 class="title">Nebron</h1>
+        <p id="status-text" class="subtitle">Connecting to app.nebron.live…</p>
+
+        <div id="spinner" class="spinner" aria-hidden="true"></div>
+
+        <div id="error-panel" class="panel hidden">
+          <p id="error-detail" class="error-text"></p>
+          <div class="actions">
+            <button id="retry-btn" class="btn btn-primary" type="button">Retry</button>
+            <button id="settings-toggle" class="btn btn-secondary" type="button">Server Settings</button>
+          </div>
+        </div>
+
+        <div id="settings-panel" class="panel hidden">
+          <label class="field">
+            <span>Server URL</span>
+            <input id="server-url" type="url" placeholder="https://app.nebron.live" autocomplete="off" />
+          </label>
+          <label class="toggle">
+            <input id="close-to-tray" type="checkbox" checked />
+            <span>Minimize to tray on close</span>
+          </label>
+          <label class="toggle">
+            <input id="launch-startup" type="checkbox" />
+            <span>Launch Nebron on system startup</span>
+          </label>
+          <label class="field">
+            <span>Global Push-to-Talk Shortcut</span>
+            <input id="ptt-shortcut" type="text" placeholder="Ctrl+Shift+M" autocomplete="off" />
+          </label>
+          <div class="actions">
+            <button id="save-settings-btn" class="btn btn-primary" type="button">Save &amp; Connect</button>
+            <button id="reset-url-btn" class="btn btn-ghost" type="button">Reset Default</button>
+          </div>
+        </div>
+
+        <footer class="footer">
+          <span id="version-label">v1.0.0</span>
+          <span>·</span>
+          <span>Desktop (Rust / Tauri v2)</span>
+        </footer>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

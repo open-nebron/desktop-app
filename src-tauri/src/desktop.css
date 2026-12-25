@@ -20,12 +20,37 @@ html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] #nebron-titlebar
   display: none !important;
 }
 
-/* Keep full-height app shells cleanly sized below the custom frameless titlebar */
-html[data-nebron-desktop="true"] .h-screen {
+/* Keep full-height app shells and sticky bars/sidebars cleanly pinned below the 34px titlebar */
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .h-screen {
   height: calc(100vh - var(--nebron-tb-h)) !important;
 }
-html[data-nebron-desktop="true"] .min-h-screen {
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .min-h-screen {
   min-height: calc(100vh - var(--nebron-tb-h)) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .top-0:not(#nebron-titlebar),
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .md\:top-0 {
+  top: var(--nebron-tb-h) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .md\:top-14 {
+  top: calc(var(--nebron-tb-h) + 3.5rem) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .top-16 {
+  top: calc(var(--nebron-tb-h) + 4rem) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .top-4 {
+  top: calc(var(--nebron-tb-h) + 1rem) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .top-6 {
+  top: calc(var(--nebron-tb-h) + 1.5rem) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .h-screen.sticky,
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) aside.sticky.top-0,
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) nav.sticky.top-0 {
+  top: var(--nebron-tb-h) !important;
+  height: calc(100vh - var(--nebron-tb-h)) !important;
+}
+html[data-nebron-desktop="true"]:not([data-nebron-fullscreen="true"]) .fixed.inset-0 {
+  top: var(--nebron-tb-h) !important;
 }
 html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] .h-screen {
   height: 100vh !important;

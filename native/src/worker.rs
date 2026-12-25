@@ -1,8 +1,9 @@
 use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
-    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser, TrendingHashtag, UserProfile,
+    CallItem, ChannelItem, ChatMessage, CommentItem, ConversationItem, FeedMode, LiveStreamItem,
+    MentionItem, PostItem, ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser,
+    TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -23,6 +24,20 @@ pub enum WorkerEvent {
     },
     MeLoaded(UserProfile),
     FeedLoaded(Vec<PostItem>),
+    FeedModeLoaded {
+        mode: FeedMode,
+        posts: Vec<PostItem>,
+        is_cold_start: bool,
+    },
+    CommentsLoaded {
+        post_id: String,
+        comments: Vec<CommentItem>,
+    },
+    CommentCreated {
+        post_id: String,
+        comment: CommentItem,
+    },
+    PostDeleted(String),
     SpacesLoaded(Vec<SpaceItem>),
     ChannelsLoaded {
         space_id: String,
@@ -211,6 +226,83 @@ impl BackgroundWorker {
             }
             let _ = tx.send(WorkerEvent::SyncFinished("Synced".to_string()));
             ctx.request_repaint();
+        });
+    }
+
+    pub fn load_feed_mode(
+        &self,
+        api: NebronApi,
+        token: String,
+        mode: FeedMode,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        let cache = self.cache.clone();
+        self.rt.spawn(async move {
+            if let Ok((posts, is_cold_start)) = api.fetch_feed_mode(&token, mode).await {
+                if mode == FeedMode::ForYou && !posts.is_empty() {
+                    cache.set_feed(&posts);
+                }
+                let _ = tx.send(WorkerEvent::FeedModeLoaded {
+                    mode,
+                    posts,
+                    is_cold_start,
+                });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_comments(
+        &self,
+        api: NebronApi,
+        token: String,
+        post_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let comments = api.fetch_comments(&token, &post_id).await.unwrap_or_default();
+            let _ = tx.send(WorkerEvent::CommentsLoaded { post_id, comments });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn create_comment(
+        &self,
+        api: NebronApi,
+        token: String,
+        post_id: String,
+        body: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match api.create_comment(&token, &post_id, &body).await {
+                Ok(comment) => {
+                    let _ = tx.send(WorkerEvent::CommentCreated { post_id, comment });
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::Error(format!("Comment failed: {}", e)));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn delete_post(
+        &self,
+        api: NebronApi,
+        token: String,
+        post_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if api.delete_post(&token, &post_id).await.is_ok() {
+                let _ = tx.send(WorkerEvent::PostDeleted(post_id));
+                ctx.request_repaint();
+            }
         });
     }
 

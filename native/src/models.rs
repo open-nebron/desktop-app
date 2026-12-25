@@ -156,6 +156,10 @@ pub struct PostItem {
     pub created_at: Option<String>,
     #[serde(default)]
     pub media_urls: Vec<String>,
+    #[serde(default)]
+    pub reason_label: Option<String>,
+    #[serde(default)]
+    pub recommendation_reason: Option<String>,
 }
 
 impl PostItem {
@@ -164,6 +168,85 @@ impl PostItem {
             .as_deref()
             .filter(|s| !s.is_empty())
             .or_else(|| self.media_urls.first().map(|s| s.as_str()).filter(|s| !s.is_empty()))
+    }
+
+    pub fn is_reel(&self) -> bool {
+        self.content_type.as_deref() == Some("reel")
+    }
+
+    pub fn display_reason(&self) -> Option<String> {
+        if let Some(lbl) = self.reason_label.as_deref().filter(|s| !s.trim().is_empty()) {
+            return Some(lbl.to_string());
+        }
+        match self.recommendation_reason.as_deref() {
+            Some("following") => Some("From someone you follow".to_string()),
+            Some("popular") | Some("trending") => Some("Popular now".to_string()),
+            Some("similar_interests") | Some("topic") => Some("Based on your interests".to_string()),
+            Some("friends_liked") => Some("Liked by people you follow".to_string()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedMode {
+    ForYou,
+    Following,
+    FollowingTags,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentAuthor {
+    #[serde(alias = "userId", alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(alias = "content", default)]
+    pub body: String,
+    #[serde(default)]
+    pub author: Option<CommentAuthor>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub like_count: u64,
+}
+
+impl CommentItem {
+    pub fn author_label(&self) -> String {
+        if let Some(a) = &self.author {
+            if let Some(n) = a.display_name.as_deref().or(a.name.as_deref()).filter(|s| !s.trim().is_empty()) {
+                return n.to_string();
+            }
+            if !a.username.is_empty() {
+                return a.username.clone();
+            }
+        }
+        "User".to_string()
+    }
+
+    pub fn author_handle(&self) -> String {
+        self.author
+            .as_ref()
+            .map(|a| if a.username.is_empty() { String::new() } else { format!("@{}", a.username) })
+            .unwrap_or_default()
+    }
+
+    pub fn author_avatar(&self) -> Option<&str> {
+        self.author.as_ref().and_then(|a| a.avatar_url.as_deref()).filter(|s| !s.is_empty())
     }
 }
 
@@ -249,6 +332,16 @@ impl SuggestedUser {
                     "User".to_string()
                 }
             })
+    }
+
+    pub fn format_reason(&self) -> Option<&str> {
+        match self.reason.as_deref() {
+            Some("popular") => Some("Popular now"),
+            Some("similar_interests") => Some("Similar interests"),
+            Some("followed_by_friends") => Some("Followed by friends"),
+            Some(other) if !other.trim().is_empty() => Some(other),
+            _ => None,
+        }
     }
 }
 

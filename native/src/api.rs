@@ -1,6 +1,7 @@
 use crate::models::{
-    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser, TrendingHashtag, UserProfile,
+    CallItem, ChannelItem, ChatMessage, CommentItem, ConversationItem, FeedMode, LiveStreamItem,
+    MentionItem, PostItem, ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser,
+    TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -170,45 +171,154 @@ impl NebronApi {
     }
 
     pub async fn fetch_feed(&self, token: &str) -> Result<Vec<PostItem>, String> {
-        // Try core feed first, fall back to popular posts
-        let candidates = [
-            format!("{}/api/core/feed?limit=25", self.base_url),
-            format!("{}/api/core/posts/popular?limit=25", self.base_url),
-        ];
+        self.fetch_feed_mode(token, FeedMode::ForYou).await.map(|(posts, _)| posts)
+    }
+
+    pub async fn fetch_feed_mode(
+        &self,
+        token: &str,
+        mode: FeedMode,
+    ) -> Result<(Vec<PostItem>, bool), String> {
+        let candidates: Vec<String> = match mode {
+            FeedMode::ForYou => vec![
+                format!("{}/api/recommendation/recommendations/feed?limit=25", self.base_url),
+                format!("{}/api/core/feed?limit=25", self.base_url),
+                format!("{}/api/core/posts/popular?limit=25", self.base_url),
+            ],
+            FeedMode::Following => vec![format!("{}/api/core/feed?limit=25", self.base_url)],
+            FeedMode::FollowingTags => {
+                vec![format!("{}/api/core/feed?limit=25&includeFollowedTags=true", self.base_url)]
+            }
+        };
+
         for url in candidates {
             if let Ok(res) = self.client.get(&url).bearer_auth(token).send().await {
                 if res.status().is_success() {
                     if let Ok(val) = res.json::<Value>().await {
+                        let is_cold_start = val
+                            .get("isColdStart")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
                         let arr = val
-                            .get("items")
+                            .get("data")
+                            .or_else(|| val.get("items"))
                             .or_else(|| val.get("posts"))
-                            .or_else(|| val.get("data"))
                             .and_then(|v| v.as_array())
                             .or_else(|| val.as_array());
                         if let Some(list) = arr {
                             let parsed: Vec<PostItem> = list
                                 .iter()
                                 .filter_map(|item| {
-                                    let p = item.get("post").cloned().unwrap_or_else(|| item.clone());
-                                    match serde_json::from_value::<PostItem>(p.clone()) {
-                                        Ok(ok) => Some(ok),
-                                        Err(e) => {
-                                            eprintln!("[nebron-native] post parse err: {} | keys={:?}", e, p.as_object().map(|o| o.keys().collect::<Vec<_>>()));
-                                            None
+                                    // Recommendation endpoint wraps items in { content, contentType, reason, reasonLabel }
+                                    let is_rec = item.get("content").is_some()
+                                        && item.get("content").unwrap().is_object();
+                                    let mut p = if is_rec {
+                                        item.get("content").cloned().unwrap_or_else(|| item.clone())
+                                    } else {
+                                        item.get("post").cloned().unwrap_or_else(|| item.clone())
+                                    };
+                                    if is_rec {
+                                        if let Some(obj) = p.as_object_mut() {
+                                            if let Some(ct) = item.get("contentType").cloned() {
+                                                obj.entry("contentType".to_string()).or_insert(ct);
+                                            }
+                                            if let Some(rl) = item.get("reasonLabel").cloned() {
+                                                obj.insert("reasonLabel".to_string(), rl);
+                                            }
+                                            if let Some(r) = item.get("reason").cloned() {
+                                                obj.insert("recommendationReason".to_string(), r);
+                                            }
+                                            // Map thumbnailUrl -> imageUrl for reel items
+                                            if obj.get("imageUrl").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                                                if let Some(thumb) = obj.get("thumbnailUrl").cloned() {
+                                                    obj.insert("imageUrl".to_string(), thumb);
+                                                }
+                                            }
                                         }
                                     }
+                                    serde_json::from_value::<PostItem>(p).ok()
                                 })
                                 .filter(|p| !p.id.is_empty() || !p.content.is_empty())
                                 .collect();
-                            if !parsed.is_empty() {
-                                return Ok(parsed);
+                            if !parsed.is_empty() || mode != FeedMode::ForYou {
+                                return Ok((parsed, is_cold_start));
                             }
                         }
                     }
                 }
             }
         }
-        Ok(Vec::new())
+        Ok((Vec::new(), false))
+    }
+
+    pub async fn fetch_comments(
+        &self,
+        token: &str,
+        post_id: &str,
+    ) -> Result<Vec<CommentItem>, String> {
+        let url = format!("{}/api/core/posts/{}/comments?limit=40", self.base_url, post_id);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("comments")
+            .or_else(|| val.get("data"))
+            .or_else(|| val.get("items"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| serde_json::from_value::<CommentItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn create_comment(
+        &self,
+        token: &str,
+        post_id: &str,
+        body: &str,
+    ) -> Result<CommentItem, String> {
+        let url = format!("{}/api/core/posts/{}/comments", self.base_url, post_id);
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "body": body }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let inner = val.get("comment").cloned().unwrap_or(val);
+        serde_json::from_value(inner).map_err(|e| e.to_string())
+    }
+
+    pub async fn delete_post(&self, token: &str, post_id: &str) -> Result<(), String> {
+        let url = format!("{}/api/core/posts/{}", self.base_url, post_id);
+        let res = self
+            .client
+            .delete(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
     }
 
     pub async fn fetch_spaces(&self, token: &str) -> Result<Vec<SpaceItem>, String> {

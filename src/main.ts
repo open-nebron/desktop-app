@@ -154,26 +154,44 @@ saveSettingsBtn.addEventListener('click', () => {
   })();
 });
 
+const getWin = () => {
+  const t = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => { minimize: () => Promise<void>; toggleMaximize: () => Promise<void>; close: () => Promise<void>; startDragging: () => Promise<void> } } } }).__TAURI__;
+  return t?.window?.getCurrentWindow?.() ?? null;
+};
+
 const ltb = document.getElementById('local-titlebar');
 if (ltb) {
   ltb.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest('button')) return;
-    void invoke('window_start_drag').catch(() => undefined);
+    const w = getWin();
+    if (w) void w.startDragging().catch(() => undefined);
+    else void invoke('window_start_drag').catch(() => undefined);
   });
   ltb.addEventListener('dblclick', (e) => {
     if ((e.target as HTMLElement | null)?.closest('button')) return;
-    void invoke('window_toggle_maximize').catch(() => undefined);
+    const w = getWin();
+    if (w) void w.toggleMaximize().catch(() => undefined);
+    else void invoke('window_toggle_maximize').catch(() => undefined);
   });
 }
-document.getElementById('ltb-min')?.addEventListener('click', () => {
-  void invoke('window_minimize').catch(() => undefined);
+document.getElementById('ltb-min')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const w = getWin();
+  if (w) void w.minimize().catch(() => undefined);
+  else void invoke('window_minimize').catch(() => undefined);
 });
-document.getElementById('ltb-max')?.addEventListener('click', () => {
-  void invoke('window_toggle_maximize').catch(() => undefined);
+document.getElementById('ltb-max')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const w = getWin();
+  if (w) void w.toggleMaximize().catch(() => undefined);
+  else void invoke('window_toggle_maximize').catch(() => undefined);
 });
-document.getElementById('ltb-close')?.addEventListener('click', () => {
-  void invoke('window_close').catch(() => undefined);
+document.getElementById('ltb-close')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const w = getWin();
+  if (w) void w.close().catch(() => undefined);
+  else void invoke('window_close').catch(() => undefined);
 });
 
 void boot();

@@ -17,6 +17,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_window_state::StateFlags;
 
 const TRAY_ID: &str = "nebron-tray";
 
@@ -608,7 +609,13 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    StateFlags::all() - StateFlags::DECORATIONS - StateFlags::FULLSCREEN,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -628,8 +635,11 @@ pub fn run() {
                 quitting: AtomicBool::new(false),
             });
 
-            // Apply saved zoom & inject native bridge into the main webview
+            // Enforce frameless single custom titlebar (prevents double titlebars after upgrading)
+            // and apply saved zoom + inject native bridge
             if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_decorations(false);
+                let _ = win.set_fullscreen(false);
                 let zoom = clamp_zoom(loaded.zoom_factor);
                 if (zoom - 1.0).abs() > f64::EPSILON {
                     let _ = win.set_zoom(zoom);

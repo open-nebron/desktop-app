@@ -10,6 +10,76 @@
     return window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
   }
 
+  function getCurrentWin() {
+    try {
+      return (
+        window.__TAURI__ &&
+        window.__TAURI__.window &&
+        typeof window.__TAURI__.window.getCurrentWindow === 'function'
+          ? window.__TAURI__.window.getCurrentWindow()
+          : null
+      );
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function winMinimize() {
+    const w = getCurrentWin();
+    if (w && typeof w.minimize === 'function') {
+      return w.minimize().catch(() => invokeSafe('plugin:window|minimize'));
+    }
+    return invokeSafe('plugin:window|minimize').catch(() => invokeSafe('window_minimize'));
+  }
+
+  function winToggleMaximize() {
+    const w = getCurrentWin();
+    if (w && typeof w.toggleMaximize === 'function') {
+      return w.toggleMaximize().catch(() => invokeSafe('plugin:window|toggle_maximize'));
+    }
+    return invokeSafe('plugin:window|toggle_maximize').catch(() =>
+      invokeSafe('window_toggle_maximize')
+    );
+  }
+
+  function winClose() {
+    const w = getCurrentWin();
+    if (w && typeof w.close === 'function') {
+      return w.close().catch(() => invokeSafe('plugin:window|close'));
+    }
+    return invokeSafe('plugin:window|close').catch(() => invokeSafe('window_close'));
+  }
+
+  function winStartDrag() {
+    const w = getCurrentWin();
+    if (w && typeof w.startDragging === 'function') {
+      return w.startDragging().catch(() => invokeSafe('plugin:window|start_dragging'));
+    }
+    return invokeSafe('plugin:window|start_dragging').catch(() => invokeSafe('window_start_drag'));
+  }
+
+  async function winToggleFullscreen() {
+    const w = getCurrentWin();
+    if (w && typeof w.isFullscreen === 'function' && typeof w.setFullscreen === 'function') {
+      try {
+        const fs = await w.isFullscreen();
+        await w.setFullscreen(!fs);
+        document.documentElement.toggleAttribute('data-nebron-fullscreen', !fs);
+        return !fs;
+      } catch (_err) {
+        // Fallback below
+      }
+    }
+    try {
+      const fs = Boolean(await invokeSafe('plugin:window|is_fullscreen'));
+      await invokeSafe('plugin:window|set_fullscreen', { value: !fs });
+      document.documentElement.toggleAttribute('data-nebron-fullscreen', !fs);
+      return !fs;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function invokeSafe(cmd, args) {
     const fn = getInvoke();
     if (!fn) return Promise.resolve(undefined);
@@ -185,20 +255,26 @@
 
     document.body.prepend(tb);
 
-    // Drag & double-click maximize
+    // Drag & double-click maximize (use built-in Tauri window API so remote ACL always allows it)
     tb.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       if (e.target && e.target.closest && e.target.closest('button')) return;
-      invokeSafe('window_start_drag').catch(() => undefined);
+      winStartDrag();
     });
     tb.addEventListener('dblclick', (e) => {
       if (e.target && e.target.closest && e.target.closest('button')) return;
-      invokeSafe('window_toggle_maximize').catch(() => undefined);
+      winToggleMaximize();
     });
 
     const on = (id, fn) => {
       const el = document.getElementById(id);
-      if (el) el.addEventListener('click', fn);
+      if (!el) return;
+      el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fn();
+      });
     };
     on('ntb-back', () => window.history.back());
     on('ntb-fwd', () => window.history.forward());
@@ -206,9 +282,19 @@
     on('ntb-settings', () => {
       window.location.href = '/settings/desktop';
     });
-    on('ntb-min', () => invokeSafe('window_minimize').catch(() => undefined));
-    on('ntb-max', () => invokeSafe('window_toggle_maximize').catch(() => undefined));
-    on('ntb-close', () => invokeSafe('window_close').catch(() => undefined));
+    on('ntb-min', () => winMinimize());
+    on('ntb-max', () => winToggleMaximize());
+    on('ntb-close', () => winClose());
+
+    // Safety guard: never show duplicate window controls if OS decorations are active
+    const w = getCurrentWin();
+    if (w && typeof w.isDecorated === 'function') {
+      w.isDecorated()
+        .then((decorated) => {
+          if (decorated) tb.classList.add('ntb-hide-win');
+        })
+        .catch(() => undefined);
+    }
   };
 
   // Mount native-style dark right-click context menu
@@ -424,10 +510,11 @@
       }),
     reload: () => invokeSafe('reload_app'),
     focusWindow: () => invokeSafe('focus_window'),
-    minimize: () => invokeSafe('window_minimize'),
-    toggleMaximize: () => invokeSafe('window_toggle_maximize'),
-    closeWindow: () => invokeSafe('window_close'),
-    startDrag: () => invokeSafe('window_start_drag'),
+    minimize: () => winMinimize(),
+    toggleMaximize: () => winToggleMaximize(),
+    toggleFullscreen: () => winToggleFullscreen(),
+    closeWindow: () => winClose(),
+    startDrag: () => winStartDrag(),
     getCacheStats,
     clearCache,
     setUnreadBadge: (count) => invokeSafe('set_unread_badge', { count: Number(count) || 0 }),
@@ -530,6 +617,9 @@
       } else if (mod && e.key === '0') {
         e.preventDefault();
         resetZoom();
+      } else if (e.key === 'F11') {
+        e.preventDefault();
+        winToggleFullscreen();
       } else if (e.key === 'F5' || (mod && (e.key === 'r' || e.key === 'R'))) {
         e.preventDefault();
         window.location.reload();

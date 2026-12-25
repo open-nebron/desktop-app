@@ -22,6 +22,7 @@ export interface NebronDesktopBridge {
   focusWindow: () => Promise<void>;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<boolean>;
+  toggleFullscreen: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
   startDrag: () => Promise<void>;
   getCacheStats: () => Promise<{ caches: number; entries: number }>;

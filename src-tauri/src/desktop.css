@@ -4,14 +4,20 @@
 }
 
 html[data-nebron-desktop="true"] {
-  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 html[data-nebron-desktop="true"] body {
   padding-top: var(--nebron-tb-h) !important;
-  overscroll-behavior: none;
+  box-sizing: border-box;
+}
+
+html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] body {
+  padding-top: 0 !important;
+}
+html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] #nebron-titlebar {
+  display: none !important;
 }
 
 /* Keep full-height app shells cleanly sized below the custom frameless titlebar */
@@ -20,6 +26,17 @@ html[data-nebron-desktop="true"] .h-screen {
 }
 html[data-nebron-desktop="true"] .min-h-screen {
   min-height: calc(100vh - var(--nebron-tb-h)) !important;
+}
+html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] .h-screen {
+  height: 100vh !important;
+}
+html[data-nebron-desktop="true"][data-nebron-fullscreen="true"] .min-h-screen {
+  min-height: 100vh !important;
+}
+
+/* Hide custom OS buttons automatically if native OS decorations are active */
+#nebron-titlebar.ntb-hide-win .ntb-win {
+  display: none !important;
 }
 
 /* Disable accidental text selection on desktop UI chrome */
@@ -58,23 +75,19 @@ html[data-nebron-desktop="true"] :focus:not(:focus-visible) {
   outline: none;
 }
 
-/* Sleek native dark scrollbars */
-html[data-nebron-desktop="true"] * {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(161, 161, 170, 0.28) transparent;
-}
-html[data-nebron-desktop="true"] *::-webkit-scrollbar {
+/* Sleek subtle scrollbars (avoid global scrollbar-width on Linux WebKitGTK) */
+html[data-nebron-desktop="true"] ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-html[data-nebron-desktop="true"] *::-webkit-scrollbar-track {
+html[data-nebron-desktop="true"] ::-webkit-scrollbar-track {
   background: transparent;
 }
-html[data-nebron-desktop="true"] *::-webkit-scrollbar-thumb {
+html[data-nebron-desktop="true"] ::-webkit-scrollbar-thumb {
   background-color: rgba(161, 161, 170, 0.28);
   border-radius: 999px;
 }
-html[data-nebron-desktop="true"] *::-webkit-scrollbar-thumb:hover {
+html[data-nebron-desktop="true"] ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(161, 161, 170, 0.48);
 }
 
@@ -165,6 +178,9 @@ html[data-nebron-desktop="true"] *::-webkit-scrollbar-thumb:hover {
 }
 
 #nebron-titlebar .ntb-btn {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
   width: 28px;
   height: 24px;
   display: inline-flex;

@@ -2,7 +2,7 @@ use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
     CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
+    ReelItem, SpaceItem, SpaceMember, SuggestedUser, TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -43,6 +43,7 @@ pub enum WorkerEvent {
         active: Vec<CallItem>,
         history: Vec<CallItem>,
     },
+    SuggestionsLoaded(Vec<SuggestedUser>),
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -429,11 +430,38 @@ impl BackgroundWorker {
         });
     }
 
+    pub fn load_suggestions(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(items) = api.fetch_suggestions(&token).await {
+                let _ = tx.send(WorkerEvent::SuggestionsLoaded(items));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn toggle_follow(&self, api: NebronApi, token: String, user_id: String, follow: bool) {
+        self.rt.spawn(async move {
+            let _ = api.follow_user(&token, &user_id, follow).await;
+        });
+    }
+
     pub fn request_image(
         &mut self,
         api: NebronApi,
         url: String,
         cache_to_disk: bool,
+        ctx: egui::Context,
+    ) {
+        self.request_image_sized(api, url, cache_to_disk, 180, ctx);
+    }
+
+    pub fn request_image_sized(
+        &mut self,
+        api: NebronApi,
+        url: String,
+        cache_to_disk: bool,
+        max_dim: u32,
         ctx: egui::Context,
     ) {
         if url.is_empty() || self.inflight_images.contains(&url) {
@@ -462,7 +490,7 @@ impl BackgroundWorker {
             };
             if let Some(raw) = bytes {
                 if let Ok(img) = image::load_from_memory(&raw) {
-                    let thumb = img.thumbnail(160, 160).to_rgba8();
+                    let thumb = img.thumbnail(max_dim, max_dim).to_rgba8();
                     let width = thumb.width() as usize;
                     let height = thumb.height() as usize;
                     let _ = tx.send(WorkerEvent::ImageLoaded {

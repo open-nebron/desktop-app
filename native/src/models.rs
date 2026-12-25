@@ -34,17 +34,17 @@ impl Route {
 
     pub fn icon(&self) -> &'static str {
         match self {
-            Route::Home => "⌂",
-            Route::Reels => "▷",
-            Route::Live => "◉",
-            Route::Saved => "◈",
-            Route::Explore => "◎",
-            Route::Spaces => "◫",
-            Route::Messages => "✉",
+            Route::Home => "H",
+            Route::Reels => "R",
+            Route::Live => "L",
+            Route::Saved => "B",
+            Route::Explore => "E",
+            Route::Spaces => "S",
+            Route::Messages => "M",
             Route::Mentions => "@",
-            Route::Calls => "☎",
-            Route::Profile => "◐",
-            Route::Settings => "⚙",
+            Route::Calls => "C",
+            Route::Profile => "P",
+            Route::Settings => "*",
         }
     }
 
@@ -124,7 +124,7 @@ pub struct PostAuthor {
 pub struct PostItem {
     #[serde(alias = "_id", default)]
     pub id: String,
-    #[serde(default)]
+    #[serde(alias = "body", alias = "caption", default)]
     pub content: String,
     #[serde(default)]
     pub author: Option<PostAuthor>,
@@ -135,19 +135,92 @@ pub struct PostItem {
     #[serde(default)]
     pub author_avatar: Option<String>,
     #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub video_url: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(alias = "likeCount", default)]
     pub likes_count: u64,
-    #[serde(default)]
+    #[serde(alias = "commentCount", default)]
     pub comments_count: u64,
-    #[serde(default)]
+    #[serde(alias = "shareCount", default)]
     pub shares_count: u64,
-    #[serde(default)]
+    #[serde(alias = "likedByViewer", default)]
     pub liked: bool,
-    #[serde(default)]
+    #[serde(alias = "savedByViewer", default)]
     pub saved: bool,
     #[serde(default)]
     pub created_at: Option<String>,
     #[serde(default)]
     pub media_urls: Vec<String>,
+}
+
+impl PostItem {
+    pub fn primary_image(&self) -> Option<&str> {
+        self.image_url
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.media_urls.first().map(|s| s.as_str()).filter(|s| !s.is_empty()))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedUser {
+    #[serde(alias = "id", alias = "_id", default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub following: bool,
+}
+
+impl SuggestedUser {
+    pub fn label(&self) -> String {
+        self.display_name
+            .clone()
+            .or_else(|| self.name.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if !self.username.is_empty() {
+                    self.username.clone()
+                } else {
+                    "User".to_string()
+                }
+            })
+    }
+}
+
+pub fn format_relative_time(iso: Option<&str>) -> String {
+    let Some(raw) = iso else {
+        return String::new();
+    };
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return raw.chars().take(10).collect();
+    };
+    let secs = (chrono::Utc::now() - dt.with_timezone(&chrono::Utc)).num_seconds().max(0);
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h ago", secs / 3600)
+    } else if secs < 604_800 {
+        format!("{}d ago", secs / 86_400)
+    } else {
+        dt.format("%b %d").to_string()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

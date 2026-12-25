@@ -2,9 +2,9 @@ use crate::api::{create_browser_pkce_auth, extract_code_from_input, NebronApi, P
 use crate::cache::{clear_session, load_session, load_settings, save_session, save_settings, LocalCache};
 use crate::ipc::start_ipc_listener;
 use crate::models::{
-    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem,
-    NativeSettings, PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession,
-    TrendingHashtag, UserProfile,
+    format_relative_time, CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem,
+    MentionItem, NativeSettings, PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession,
+    SuggestedUser, TrendingHashtag, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -57,6 +57,8 @@ pub struct NebronNativeApp {
     calls_loading: bool,
     voice_muted: bool,
     voice_deafened: bool,
+    suggestions: Vec<SuggestedUser>,
+    home_tab: u8,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
@@ -79,6 +81,21 @@ pub struct NebronNativeApp {
 impl NebronNativeApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_deep_link: Option<String>) -> Self {
         apply_nebron_theme(&cc.egui_ctx);
+
+        // Register DejaVuSans fallback so Unicode symbols & usernames render cleanly instead of tofu boxes
+        if let Ok(font_bytes) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "dejavu_fallback".to_owned(),
+                egui::FontData::from_owned(font_bytes),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .push("dejavu_fallback".to_owned());
+            cc.egui_ctx.set_fonts(fonts);
+        }
 
         let settings = load_settings();
         let cache = LocalCache::open().expect("Failed to open local SQLite cache");
@@ -164,6 +181,8 @@ impl NebronNativeApp {
             calls_loading: true,
             voice_muted: false,
             voice_deafened: false,
+            suggestions: Vec::new(),
+            home_tab: 0,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
             conversations_loading,
@@ -233,6 +252,7 @@ impl NebronNativeApp {
         self.worker.load_reels(self.api(), token.clone(), ctx.clone());
         self.worker.load_live_streams(self.api(), token.clone(), ctx.clone());
         self.worker.load_calls(self.api(), token.clone(), ctx.clone());
+        self.worker.load_suggestions(self.api(), token.clone(), ctx.clone());
         if let Some(uid) = self.session.as_ref().and_then(|s| s.user.as_ref()).map(|u| u.user_id.clone()) {
             if !uid.is_empty() && uid != "guest" {
                 self.worker.load_profile_posts(self.api(), token.clone(), uid, ctx.clone());
@@ -361,6 +381,9 @@ impl NebronNativeApp {
                     self.active_calls = active;
                     self.call_history = history;
                     self.calls_loading = false;
+                }
+                WorkerEvent::SuggestionsLoaded(items) => {
+                    self.suggestions = items;
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -603,187 +626,390 @@ impl NebronNativeApp {
             });
     }
 
+    fn draw_post_image(&mut self, ui: &mut egui::Ui, url: &str, max_w: f32, ctx: &egui::Context) {
+        if let Some(tex) = self.textures.get(url) {
+            let sz = tex.size_vec2();
+            if sz.x > 0.0 && sz.y > 0.0 {
+                let scale = (max_w / sz.x).min(380.0 / sz.y).min(1.0);
+                let draw_size = sz * scale;
+                ui.add_space(8.0);
+                let img = egui::Image::from_texture(tex)
+                    .fit_to_exact_size(draw_size)
+                    .rounding(Rounding::same(10.0));
+                ui.add(img);
+            }
+            return;
+        }
+        self.worker.request_image_sized(
+            self.api(),
+            url.to_string(),
+            self.settings.cache_media_on_disk,
+            640,
+            ctx.clone(),
+        );
+        ui.add_space(8.0);
+        crate::widgets::skeleton_rect(ui, Vec2::new(max_w.min(480.0), 220.0), 10.0, 0.2);
+    }
+
     fn draw_home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Home").size(20.0).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("↻ Refresh").clicked() {
-                    self.trigger_sync(ctx);
-                }
-                ui.label(RichText::new(&self.sync_label).size(11.0).color(colors::MUTED));
-            });
-        });
-        ui.add_space(6.0);
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        let avail_w = ui.available_width();
+        let show_right = avail_w >= 820.0;
+        let right_w = if show_right { 270.0 } else { 0.0 };
+        let feed_w = (avail_w - right_w - if show_right { 24.0 } else { 0.0 }).max(320.0).min(640.0);
 
-        // Native post composer card
-        egui::Frame::none()
-            .fill(colors::CARD)
-            .stroke(Stroke::new(1.0_f32, colors::BORDER))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.composer_text)
-                        .hint_text("What's happening?")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .frame(false),
-                );
+        ui.horizontal_top(|ui| {
+            // Center Feed Column
+            ui.allocate_ui(Vec2::new(feed_w, ui.available_height()), |ui| {
+                // Feed tabs (For you / Following / Following tags)
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} / 500", self.composer_text.len()))
-                            .size(11.0)
-                            .color(colors::DIM),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let token_opt = self
-                            .session
-                            .as_ref()
-                            .map(|s| s.access_token.clone())
-                            .filter(|t| !t.is_empty());
-                        let can_post = !self.composer_text.trim().is_empty() && token_opt.is_some();
-                        if ui
-                            .add_enabled(can_post, egui::Button::new("Post").fill(colors::INDIGO))
-                            .clicked()
-                        {
-                            if let Some(tok) = token_opt {
-                                let content = self.composer_text.trim().to_string();
-                                self.composer_text.clear();
-                                self.sync_label = "Publishing…".to_string();
-                                self.worker.create_post(self.api(), tok, content, ctx.clone());
-                            }
-                        }
-                    });
-                });
-            });
-        ui.add_space(12.0);
-
-        if self.feed_loading && self.feed.is_empty() {
-            draw_feed_skeleton(ui, 4);
-            return;
-        }
-
-        if self.feed.is_empty() {
-            egui::Frame::none()
-                .fill(colors::CARD)
-                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(24.0))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("No cached posts yet").strong());
-                        ui.label(
-                            RichText::new("Sign in with Zenuxs to sync your live feed into SQLite.")
-                                .size(12.0)
-                                .color(colors::MUTED),
+                    for (idx, label) in [(0u8, "For you"), (1, "Following"), (2, "Following tags")] {
+                        let active = self.home_tab == idx;
+                        let resp = ui.selectable_label(
+                            active,
+                            RichText::new(label)
+                                .size(13.5)
+                                .strong()
+                                .color(if active { colors::TEXT } else { colors::MUTED }),
                         );
+                        if resp.clicked() {
+                            self.home_tab = idx;
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Refresh").clicked() {
+                            self.trigger_sync(ctx);
+                        }
+                        ui.label(RichText::new(&self.sync_label).size(10.5).color(colors::DIM));
                     });
                 });
-            return;
-        }
+                ui.separator();
+                ui.add_space(6.0);
 
-        let posts = self.feed.clone();
-        for post in posts {
-            egui::Frame::none()
-                .fill(colors::CARD)
-                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(Margin::same(14.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let author = post.display_author();
-                        self.draw_avatar(ui, post.avatar_url(), &author, 36.0, ctx);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&author).strong().size(13.5));
-                                let handle = post.display_handle();
-                                if !handle.is_empty() {
-                                    ui.label(RichText::new(handle).size(11.5).color(colors::MUTED));
+                // Native post composer card
+                egui::Frame::none()
+                    .fill(colors::CARD)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(14.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            if let Some(u) = self.session.as_ref().and_then(|s| s.user.clone()) {
+                                self.draw_avatar(ui, u.avatar_url.as_deref(), &u.label(), 34.0, ctx);
+                            }
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.composer_text)
+                                    .hint_text("What's happening?")
+                                    .desired_rows(2)
+                                    .desired_width(f32::INFINITY)
+                                    .frame(false),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{} / 500", self.composer_text.len()))
+                                    .size(11.0)
+                                    .color(colors::DIM),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let can_post =
+                                    !self.composer_text.trim().is_empty() && token_opt.is_some();
+                                let btn = egui::Button::new(
+                                    RichText::new("Post").strong().color(if can_post {
+                                        Color32::BLACK
+                                    } else {
+                                        colors::MUTED
+                                    }),
+                                )
+                                .fill(if can_post {
+                                    Color32::WHITE
+                                } else {
+                                    colors::SURFACE
+                                })
+                                .rounding(Rounding::same(8.0));
+                                if ui.add_enabled(can_post, btn).clicked() {
+                                    if let Some(tok) = token_opt.clone() {
+                                        let content = self.composer_text.trim().to_string();
+                                        self.composer_text.clear();
+                                        self.sync_label = "Publishing…".to_string();
+                                        self.worker.create_post(self.api(), tok, content, ctx.clone());
+                                    }
                                 }
                             });
-                            if let Some(ts) = &post.created_at {
-                                ui.label(RichText::new(ts).size(10.5).color(colors::DIM));
-                            }
                         });
                     });
-                    if !post.content.trim().is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(&post.content).size(13.5).color(colors::TEXT_SECONDARY));
-                    }
-                    ui.add_space(8.0);
-                    let token_opt = self
-                        .session
-                        .as_ref()
-                        .map(|s| s.access_token.clone())
-                        .filter(|t| !t.is_empty());
-                    ui.horizontal(|ui| {
-                        let like_label = if post.liked {
-                            format!("♥ {}", post.likes_count)
-                        } else {
-                            format!("♡ {}", post.likes_count)
-                        };
-                        if ui
-                            .small_button(RichText::new(like_label).color(if post.liked {
-                                colors::ROSE
-                            } else {
-                                colors::MUTED
-                            }))
-                            .clicked()
-                        {
-                            let next = !post.liked;
-                            if let Some(p) = self.feed.iter_mut().find(|x| x.id == post.id) {
-                                p.liked = next;
-                                p.likes_count = if next {
-                                    p.likes_count + 1
+                ui.add_space(12.0);
+
+                if self.feed_loading && self.feed.is_empty() {
+                    draw_feed_skeleton(ui, 4);
+                    return;
+                }
+
+                if self.feed.is_empty() {
+                    egui::Frame::none()
+                        .fill(colors::CARD)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::same(24.0))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("No cached posts yet").strong());
+                                ui.label(
+                                    RichText::new(
+                                        "Sign in with Zenuxs to sync your live feed into SQLite.",
+                                    )
+                                    .size(12.0)
+                                    .color(colors::MUTED),
+                                );
+                            });
+                        });
+                    return;
+                }
+
+                let posts = self.feed.clone();
+                for post in posts {
+                    egui::Frame::none()
+                        .fill(colors::CARD)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::same(14.0))
+                        .show(ui, |ui| {
+                            let inner_w = (feed_w - 30.0).max(240.0);
+                            ui.set_width(inner_w);
+                            ui.horizontal(|ui| {
+                                let author = post.display_author();
+                                self.draw_avatar(ui, post.avatar_url(), &author, 36.0, ctx);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&author).strong().size(13.5));
+                                        let handle = post.display_handle();
+                                        if !handle.is_empty() {
+                                            ui.label(
+                                                RichText::new(handle)
+                                                    .size(11.5)
+                                                    .color(colors::MUTED),
+                                            );
+                                        }
+                                        let rel = format_relative_time(post.created_at.as_deref());
+                                        if !rel.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!("· {}", rel))
+                                                    .size(11.0)
+                                                    .color(colors::DIM),
+                                            );
+                                        }
+                                    });
+                                });
+                            });
+
+                            if !post.content.trim().is_empty() {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(&post.content)
+                                        .size(13.5)
+                                        .color(colors::TEXT_SECONDARY),
+                                );
+                            }
+
+                            // Crisp inline disk-cached feed image
+                            if let Some(img_url) = post.primary_image() {
+                                let u = img_url.to_string();
+                                self.draw_post_image(ui, &u, inner_w, ctx);
+                            }
+
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                let like_label = if post.liked {
+                                    format!("♥ {}", post.likes_count)
                                 } else {
-                                    p.likes_count.saturating_sub(1)
+                                    format!("♡ {}", post.likes_count)
                                 };
-                            }
-                            if let Some(tok) = &token_opt {
-                                self.worker
-                                    .toggle_like(self.api(), tok.clone(), post.id.clone(), next);
-                            }
-                        }
-                        ui.label(
-                            RichText::new(format!("💬 {}", post.comments_count))
-                                .size(11.5)
-                                .color(colors::MUTED),
-                        );
-                        ui.label(
-                            RichText::new(format!("↗ {}", post.shares_count))
-                                .size(11.5)
-                                .color(colors::MUTED),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let save_label = if post.saved { "★ Saved" } else { "☆ Save" };
-                            if ui
-                                .small_button(RichText::new(save_label).color(if post.saved {
-                                    colors::AMBER
-                                } else {
-                                    colors::MUTED
-                                }))
-                                .clicked()
-                            {
-                                let next = !post.saved;
-                                if let Some(p) = self.feed.iter_mut().find(|x| x.id == post.id) {
-                                    p.saved = next;
+                                if ui
+                                    .small_button(RichText::new(like_label).color(if post.liked {
+                                        colors::ROSE
+                                    } else {
+                                        colors::MUTED
+                                    }))
+                                    .clicked()
+                                {
+                                    let next = !post.liked;
+                                    if let Some(p) = self.feed.iter_mut().find(|x| x.id == post.id)
+                                    {
+                                        p.liked = next;
+                                        p.likes_count = if next {
+                                            p.likes_count + 1
+                                        } else {
+                                            p.likes_count.saturating_sub(1)
+                                        };
+                                    }
+                                    if let Some(tok) = &token_opt {
+                                        self.worker.toggle_like(
+                                            self.api(),
+                                            tok.clone(),
+                                            post.id.clone(),
+                                            next,
+                                        );
+                                    }
                                 }
-                                if let Some(tok) = &token_opt {
-                                    self.worker.toggle_save(
-                                        self.api(),
-                                        tok.clone(),
-                                        post.id.clone(),
-                                        next,
+                                ui.label(
+                                    RichText::new(format!("{} comments", post.comments_count))
+                                        .size(11.5)
+                                        .color(colors::MUTED),
+                                );
+                                if post.shares_count > 0 {
+                                    ui.label(
+                                        RichText::new(format!("{} shares", post.shares_count))
+                                            .size(11.5)
+                                            .color(colors::MUTED),
                                     );
                                 }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let save_label = if post.saved { "Saved" } else { "Save" };
+                                    if ui
+                                        .small_button(RichText::new(save_label).color(
+                                            if post.saved {
+                                                colors::AMBER
+                                            } else {
+                                                colors::MUTED
+                                            },
+                                        ))
+                                        .clicked()
+                                    {
+                                        let next = !post.saved;
+                                        if let Some(p) =
+                                            self.feed.iter_mut().find(|x| x.id == post.id)
+                                        {
+                                            p.saved = next;
+                                        }
+                                        if let Some(tok) = &token_opt {
+                                            self.worker.toggle_save(
+                                                self.api(),
+                                                tok.clone(),
+                                                post.id.clone(),
+                                                next,
+                                            );
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(10.0);
+                }
+            });
+
+            // Right Sidebar: Suggested for you + Keyboard shortcuts (matches web layout!)
+            if show_right {
+                ui.add_space(20.0);
+                ui.allocate_ui(Vec2::new(right_w, ui.available_height()), |ui| {
+                    egui::Frame::none()
+                        .fill(colors::CARD)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                        .rounding(Rounding::same(14.0))
+                        .inner_margin(Margin::same(14.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new("Suggested for you").strong().size(13.5));
+                            ui.add_space(6.0);
+                            let list = self.suggestions.clone();
+                            if list.is_empty() {
+                                draw_list_skeleton(ui, 3);
+                            } else {
+                                for s in list.iter().take(5) {
+                                    ui.horizontal(|ui| {
+                                        let lbl = s.label();
+                                        self.draw_avatar(
+                                            ui,
+                                            s.avatar_url.as_deref(),
+                                            &lbl,
+                                            32.0,
+                                            ctx,
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(&lbl).strong().size(12.0));
+                                            if !s.username.is_empty() {
+                                                ui.label(
+                                                    RichText::new(format!("@{}", s.username))
+                                                        .size(10.5)
+                                                        .color(colors::MUTED),
+                                                );
+                                            }
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                let f_btn = egui::Button::new(
+                                                    RichText::new(if s.following {
+                                                        "Following"
+                                                    } else {
+                                                        "Follow"
+                                                    })
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(if s.following {
+                                                        colors::TEXT
+                                                    } else {
+                                                        Color32::BLACK
+                                                    }),
+                                                )
+                                                .fill(if s.following {
+                                                    colors::SURFACE
+                                                } else {
+                                                    Color32::WHITE
+                                                })
+                                                .rounding(Rounding::same(999.0));
+                                                if ui.add(f_btn).clicked() {
+                                                    let next = !s.following;
+                                                    if let Some(item) = self
+                                                        .suggestions
+                                                        .iter_mut()
+                                                        .find(|x| x.user_id == s.user_id)
+                                                    {
+                                                        item.following = next;
+                                                    }
+                                                    if let Some(tok) = &token_opt {
+                                                        self.worker.toggle_follow(
+                                                            self.api(),
+                                                            tok.clone(),
+                                                            s.user_id.clone(),
+                                                            next,
+                                                        );
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(6.0);
+                                }
                             }
                         });
-                    });
+
+                    ui.add_space(14.0);
+                    egui::Frame::none()
+                        .fill(Color32::TRANSPARENT)
+                        .inner_margin(Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Keyboard shortcuts")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(colors::TEXT_SECONDARY),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Ctrl+K  Quick switcher  ·  Esc  Close modal")
+                                    .size(10.5)
+                                    .color(colors::MUTED),
+                            );
+                        });
                 });
-            ui.add_space(10.0);
-        }
+            }
+        });
     }
 
     fn draw_spaces(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1737,6 +1963,10 @@ impl NebronNativeApp {
                     ui.add_space(6.0);
                     ui.label(RichText::new(&post.content).size(13.0).color(colors::TEXT_SECONDARY));
                 }
+                if let Some(img_url) = post.primary_image() {
+                    let u = img_url.to_string();
+                    self.draw_post_image(ui, &u, ui.available_width().min(560.0), ctx);
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(
@@ -2283,17 +2513,45 @@ impl eframe::App for NebronNativeApp {
                     for s in rail_spaces.iter().take(12) {
                         let active = self.route == Route::Spaces
                             && self.selected_space_id.as_deref() == Some(s.id.as_str());
-                        let label = s
-                            .name
-                            .chars()
-                            .next()
-                            .map(|c| c.to_uppercase().to_string())
-                            .unwrap_or_else(|| "S".to_string());
-                        let btn = egui::Button::new(RichText::new(label).strong())
-                            .fill(if active { colors::INDIGO } else { colors::SURFACE })
-                            .min_size(Vec2::splat(38.0))
-                            .rounding(Rounding::same(if active { 12.0 } else { 19.0 }));
-                        if ui.add(btn).on_hover_text(&s.name).clicked() {
+                        let clicked = if let Some(icon_url) = s.icon_url.as_deref().filter(|u| !u.is_empty()) {
+                            if let Some(tex) = self.textures.get(icon_url) {
+                                let img = egui::Image::from_texture(tex)
+                                    .fit_to_exact_size(Vec2::splat(38.0))
+                                    .rounding(Rounding::same(if active { 12.0 } else { 19.0 }));
+                                ui.add(img.sense(Sense::click())).on_hover_text(&s.name).clicked()
+                            } else {
+                                self.worker.request_image(
+                                    self.api(),
+                                    icon_url.to_string(),
+                                    self.settings.cache_media_on_disk,
+                                    ctx.clone(),
+                                );
+                                let label = s
+                                    .name
+                                    .chars()
+                                    .next()
+                                    .map(|c| c.to_uppercase().to_string())
+                                    .unwrap_or_else(|| "S".to_string());
+                                let btn = egui::Button::new(RichText::new(label).strong())
+                                    .fill(if active { colors::INDIGO } else { colors::SURFACE })
+                                    .min_size(Vec2::splat(38.0))
+                                    .rounding(Rounding::same(if active { 12.0 } else { 19.0 }));
+                                ui.add(btn).on_hover_text(&s.name).clicked()
+                            }
+                        } else {
+                            let label = s
+                                .name
+                                .chars()
+                                .next()
+                                .map(|c| c.to_uppercase().to_string())
+                                .unwrap_or_else(|| "S".to_string());
+                            let btn = egui::Button::new(RichText::new(label).strong())
+                                .fill(if active { colors::INDIGO } else { colors::SURFACE })
+                                .min_size(Vec2::splat(38.0))
+                                .rounding(Rounding::same(if active { 12.0 } else { 19.0 }));
+                            ui.add(btn).on_hover_text(&s.name).clicked()
+                        };
+                        if clicked {
                             self.route = Route::Spaces;
                             self.selected_space_id = Some(s.id.clone());
                             if let Some(sess) = &self.session {
@@ -2345,16 +2603,17 @@ impl eframe::App for NebronNativeApp {
 
                 for r in Route::ALL {
                     let active = self.route == *r;
-                    let text = format!("{}   {}", r.icon(), r.label());
+                    let dot = if active { "●  " } else { "    " };
+                    let text = format!("{}{}", dot, r.label());
                     let btn = egui::Button::new(
                         RichText::new(text)
                             .size(13.0)
                             .color(if active { Color32::WHITE } else { colors::TEXT_SECONDARY }),
                     )
-                    .fill(if active { colors::INDIGO_SOFT } else { Color32::TRANSPARENT })
+                    .fill(if active { colors::SURFACE } else { Color32::TRANSPARENT })
                     .stroke(Stroke::new(
                         if active { 1.0_f32 } else { 0.0_f32 },
-                        colors::INDIGO,
+                        colors::BORDER,
                     ))
                     .min_size(Vec2::new(ui.available_width(), 32.0));
                     if ui.add(btn).clicked() {

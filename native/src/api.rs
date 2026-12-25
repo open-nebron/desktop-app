@@ -1,6 +1,6 @@
 use crate::models::{
     CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
+    ReelItem, SpaceItem, SpaceMember, SuggestedUser, TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -544,13 +544,56 @@ impl NebronApi {
         Ok(())
     }
 
+    pub async fn fetch_suggestions(&self, token: &str) -> Result<Vec<SuggestedUser>, String> {
+        let url = format!("{}/api/core/users/me/suggestions?limit=6", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .as_array()
+            .or_else(|| val.get("users").and_then(|v| v.as_array()))
+            .or_else(|| val.get("suggestions").and_then(|v| v.as_array()))
+            .or_else(|| val.get("data").and_then(|v| v.as_array()));
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| serde_json::from_value::<SuggestedUser>(item.clone()).ok())
+                    .filter(|u| !u.user_id.is_empty() || !u.username.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn follow_user(&self, token: &str, user_id: &str, follow: bool) -> Result<(), String> {
+        let url = format!("{}/api/core/users/{}/follow", self.base_url, user_id);
+        let req = if follow {
+            self.client.post(&url)
+        } else {
+            self.client.delete(&url)
+        };
+        let res = req.bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
+    }
+
     pub async fn create_post(&self, token: &str, content: &str) -> Result<PostItem, String> {
         let url = format!("{}/api/core/posts", self.base_url);
         let res = self
             .client
             .post(&url)
             .bearer_auth(token)
-            .json(&serde_json::json!({ "content": content }))
+            .json(&serde_json::json!({ "body": content }))
             .send()
             .await
             .map_err(|e| e.to_string())?;

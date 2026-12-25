@@ -1,8 +1,8 @@
 use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
-    TrendingHashtag, UserProfile,
+    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem, ReelItem,
+    SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -37,6 +37,8 @@ pub enum WorkerEvent {
     },
     SavedLoaded(Vec<PostItem>),
     ProfilePostsLoaded(Vec<PostItem>),
+    ReelsLoaded(Vec<ReelItem>),
+    LiveStreamsLoaded(Vec<LiveStreamItem>),
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -275,6 +277,26 @@ impl BackgroundWorker {
         self.rt.spawn(async move {
             if let Ok(posts) = api.fetch_user_posts(&token, &user_id).await {
                 let _ = tx.send(WorkerEvent::ProfilePostsLoaded(posts));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_reels(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(items) = api.fetch_reels(&token).await {
+                let _ = tx.send(WorkerEvent::ReelsLoaded(items));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_live_streams(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(items) = api.fetch_live_streams(&token).await {
+                let _ = tx.send(WorkerEvent::LiveStreamsLoaded(items));
                 ctx.request_repaint();
             }
         });

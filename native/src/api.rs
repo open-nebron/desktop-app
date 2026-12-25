@@ -1,6 +1,6 @@
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
-    TrendingHashtag, UserProfile,
+    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem, ReelItem,
+    SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -693,6 +693,148 @@ impl NebronApi {
                 items
                     .iter()
                     .filter_map(|item| serde_json::from_value::<PostItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_reels(&self, token: &str) -> Result<Vec<ReelItem>, String> {
+        let url = format!("{}/api/core/reels?limit=20", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("reels")
+            .or_else(|| val.get("items"))
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item
+                            .get("id")
+                            .or_else(|| item.get("_id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        Some(ReelItem {
+                            id,
+                            caption: item
+                                .get("caption")
+                                .or_else(|| item.get("description"))
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            author_name: item
+                                .pointer("/author/displayName")
+                                .or_else(|| item.pointer("/author/username"))
+                                .or_else(|| item.get("authorName"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            thumbnail_url: item
+                                .get("thumbnailUrl")
+                                .or_else(|| item.get("posterUrl"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            video_url: item
+                                .get("videoUrl")
+                                .or_else(|| item.get("mediaUrl"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            duration_seconds: item
+                                .get("durationSeconds")
+                                .or_else(|| item.get("duration"))
+                                .and_then(|v| v.as_f64()),
+                            likes_count: item
+                                .get("likesCount")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0),
+                            views_count: item
+                                .get("viewsCount")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0),
+                            saved: item.get("saved").and_then(|v| v.as_bool()).unwrap_or(false),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_live_streams(&self, token: &str) -> Result<Vec<LiveStreamItem>, String> {
+        let url = format!("{}/api/core/live/streams", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("streams")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item
+                            .get("id")
+                            .or_else(|| item.get("_id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        Some(LiveStreamItem {
+                            id,
+                            title: item
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Live Stream")
+                                .to_string(),
+                            host_name: item
+                                .pointer("/host/displayName")
+                                .or_else(|| item.pointer("/host/username"))
+                                .or_else(|| item.get("hostName"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            thumbnail_url: item
+                                .get("thumbnailUrl")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            status: item
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("live")
+                                .to_string(),
+                            viewer_count: item
+                                .get("viewerCount")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0),
+                        })
+                    })
                     .collect()
             })
             .unwrap_or_default())

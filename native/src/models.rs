@@ -159,6 +159,46 @@ pub struct TrendingHashtag {
     pub count: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReelItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub caption: String,
+    #[serde(default)]
+    pub author_name: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    #[serde(default)]
+    pub video_url: Option<String>,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub likes_count: u64,
+    #[serde(default)]
+    pub views_count: u64,
+    #[serde(default)]
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStreamItem {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub host_name: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub viewer_count: u64,
+}
+
 impl PostItem {
     pub fn display_author(&self) -> String {
         if let Some(a) = &self.author {

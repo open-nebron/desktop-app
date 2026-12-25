@@ -2,8 +2,8 @@ use crate::api::{create_browser_pkce_auth, extract_code_from_input, NebronApi, P
 use crate::cache::{clear_session, load_session, load_settings, save_session, save_settings, LocalCache};
 use crate::ipc::start_ipc_listener;
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, MentionItem, NativeSettings, PostItem, Route,
-    SpaceItem, SpaceMember, StoredSession, TrendingHashtag, UserProfile,
+    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, NativeSettings,
+    PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession, TrendingHashtag, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -47,6 +47,10 @@ pub struct NebronNativeApp {
     saved_loading: bool,
     profile_posts: Vec<PostItem>,
     profile_loading: bool,
+    reels: Vec<ReelItem>,
+    reels_loading: bool,
+    live_streams: Vec<LiveStreamItem>,
+    live_loading: bool,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
@@ -145,6 +149,10 @@ impl NebronNativeApp {
             saved_loading: true,
             profile_posts: Vec::new(),
             profile_loading: true,
+            reels: Vec::new(),
+            reels_loading: true,
+            live_streams: Vec::new(),
+            live_loading: true,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
             conversations_loading,
@@ -211,6 +219,8 @@ impl NebronNativeApp {
         self.worker.load_mentions(self.api(), token.clone(), ctx.clone());
         self.worker.load_explore(self.api(), token.clone(), ctx.clone());
         self.worker.load_saved(self.api(), token.clone(), ctx.clone());
+        self.worker.load_reels(self.api(), token.clone(), ctx.clone());
+        self.worker.load_live_streams(self.api(), token.clone(), ctx.clone());
         if let Some(uid) = self.session.as_ref().and_then(|s| s.user.as_ref()).map(|u| u.user_id.clone()) {
             if !uid.is_empty() && uid != "guest" {
                 self.worker.load_profile_posts(self.api(), token.clone(), uid, ctx.clone());
@@ -326,6 +336,14 @@ impl NebronNativeApp {
                 WorkerEvent::ProfilePostsLoaded(posts) => {
                     self.profile_posts = posts;
                     self.profile_loading = false;
+                }
+                WorkerEvent::ReelsLoaded(items) => {
+                    self.reels = items;
+                    self.reels_loading = false;
+                }
+                WorkerEvent::LiveStreamsLoaded(items) => {
+                    self.live_streams = items;
+                    self.live_loading = false;
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -1868,6 +1886,168 @@ impl NebronNativeApp {
         }
     }
 
+    fn draw_reels(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Reels").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_reels(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        if self.reels_loading && self.reels.is_empty() {
+            draw_feed_skeleton(ui, 3);
+            return;
+        }
+        if self.reels.is_empty() {
+            ui.label(RichText::new("No reels loaded yet.").color(colors::MUTED));
+            return;
+        }
+
+        let reels = self.reels.clone();
+        let base_url = self.settings.server_url.trim_end_matches('/').to_string();
+        for r in &reels {
+            egui::Frame::none()
+                .fill(colors::CARD)
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        // Thumbnail-first (lazy disk-cached load, never downloads full video upfront)
+                        self.draw_avatar(
+                            ui,
+                            r.thumbnail_url.as_deref(),
+                            r.author_name.as_deref().unwrap_or("R"),
+                            72.0,
+                            ctx,
+                        );
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(r.author_name.as_deref().unwrap_or("Creator"))
+                                    .strong()
+                                    .size(13.5),
+                            );
+                            if !r.caption.trim().is_empty() {
+                                ui.label(
+                                    RichText::new(&r.caption)
+                                        .size(12.5)
+                                        .color(colors::TEXT_SECONDARY),
+                                );
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if let Some(dur) = r.duration_seconds {
+                                    ui.label(
+                                        RichText::new(format!("⏱ {:.0}s", dur))
+                                            .size(11.0)
+                                            .color(colors::CYAN),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!("👁 {}  ♥ {}", r.views_count, r.likes_count))
+                                        .size(11.0)
+                                        .color(colors::MUTED),
+                                );
+                                if ui.small_button("▷ Play").clicked() {
+                                    let target = r
+                                        .video_url
+                                        .clone()
+                                        .unwrap_or_else(|| format!("{}/reels/{}", base_url, r.id));
+                                    let _ = open::that(target);
+                                }
+                            });
+                        });
+                    });
+                });
+            ui.add_space(8.0);
+        }
+    }
+
+    fn draw_live(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Live").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker
+                            .load_live_streams(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        if self.live_loading && self.live_streams.is_empty() {
+            draw_list_skeleton(ui, 4);
+            return;
+        }
+        if self.live_streams.is_empty() {
+            ui.label(RichText::new("No live streams right now.").color(colors::MUTED));
+            return;
+        }
+        let streams = self.live_streams.clone();
+        let base_url = self.settings.server_url.trim_end_matches('/').to_string();
+        for s in &streams {
+            egui::Frame::none()
+                .fill(colors::CARD)
+                .stroke(Stroke::new(1.0_f32, colors::ROSE))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        self.draw_avatar(
+                            ui,
+                            s.thumbnail_url.as_deref(),
+                            s.host_name.as_deref().unwrap_or("L"),
+                            48.0,
+                            ctx,
+                        );
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("LIVE")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(colors::ROSE),
+                                );
+                                ui.label(RichText::new(&s.title).strong().size(14.0));
+                            });
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} watching",
+                                    s.host_name.as_deref().unwrap_or("Host"),
+                                    s.viewer_count
+                                ))
+                                .size(11.5)
+                                .color(colors::MUTED),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Watch").clicked() {
+                                let _ = open::that(format!("{}/live/{}", base_url, s.id));
+                            }
+                        });
+                    });
+                });
+            ui.add_space(8.0);
+        }
+    }
+
     fn draw_phase_placeholder(&mut self, ui: &mut egui::Ui, title: &str, phase: &str) {
         ui.label(RichText::new(title).size(20.0).strong());
         ui.add_space(8.0);
@@ -2066,8 +2246,8 @@ impl eframe::App for NebronNativeApp {
                         Route::Spaces => self.draw_spaces(ui, ctx),
                         Route::Messages => self.draw_messages(ui, ctx),
                         Route::Settings => self.draw_settings(ui, ctx),
-                        Route::Reels => self.draw_phase_placeholder(ui, "Reels", "Phase 5 (Media & Video)"),
-                        Route::Live => self.draw_phase_placeholder(ui, "Live", "Phase 5 (Media & Video)"),
+                        Route::Reels => self.draw_reels(ui, ctx),
+                        Route::Live => self.draw_live(ui, ctx),
                         Route::Saved => self.draw_saved(ui, ctx),
                         Route::Explore => self.draw_explore(ui, ctx),
                         Route::Mentions => self.draw_mentions(ui, ctx),

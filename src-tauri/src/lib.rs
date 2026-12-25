@@ -380,9 +380,26 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("Only http/https URLs are permitted".to_string());
     }
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
+    match app.opener().open_url(&url, None::<&str>) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            eprintln!("[nebron-desktop] opener failed for {}: {}", url, first_err);
+            #[cfg(target_os = "linux")]
+            {
+                for cmd in ["xdg-open", "x-www-browser", "gio"] {
+                    let mut c = std::process::Command::new(cmd);
+                    if cmd == "gio" {
+                        c.arg("open");
+                    }
+                    c.arg(&url);
+                    if c.spawn().is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            Err(first_err.to_string())
+        }
+    }
 }
 
 #[tauri::command]

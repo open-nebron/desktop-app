@@ -5,13 +5,16 @@
   "windows": ["main"],
   "remote": {
     "urls": [
+      "https://app.nebron.live",
       "https://app.nebron.live/*",
+      "https://*.nebron.live",
       "https://*.nebron.live/*"
     ]
   },
   "permissions": [
     "core:default",
     "opener:default",
+    "opener:allow-open-url",
     "notification:default",
     "autostart:allow-enable",
     "autostart:allow-disable",

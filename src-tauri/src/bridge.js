@@ -116,7 +116,12 @@
     setVoiceActive: (active) => invokeSafe('set_voice_active', { active: Boolean(active) }),
     showNotification: (title, body) =>
       invokeSafe('show_native_notification', { title: String(title || 'Nebron'), body: String(body || '') }),
-    openExternal: (url) => invokeSafe('open_external_url', { url: String(url || '') }),
+    openExternal: (url) => {
+      const target = String(url || '');
+      return invokeSafe('open_external_url', { url: target }).catch(() =>
+        invokeSafe('plugin:opener|open_url', { url: target })
+      );
+    },
     openSettings: () => invokeSafe('open_desktop_settings'),
     checkForUpdates: () => invokeSafe('check_for_updates'),
     installUpdate: () => invokeSafe('install_update'),

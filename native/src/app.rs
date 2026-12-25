@@ -663,10 +663,14 @@ impl NebronNativeApp {
         let feed_w = (avail_w - right_w - if show_right { 24.0 } else { 0.0 }).max(320.0).min(640.0);
 
         ui.horizontal_top(|ui| {
-            // Center Feed Column
-            ui.allocate_ui(Vec2::new(feed_w, ui.available_height()), |ui| {
-                // Feed tabs (For you / Following / Following tags)
-                ui.horizontal(|ui| {
+            // Center Feed Column (explicit vertical layout inside horizontal_top!)
+            ui.allocate_ui_with_layout(
+                Vec2::new(feed_w, 0.0),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.set_width(feed_w);
+                    // Feed tabs (For you / Following / Following tags)
+                    ui.horizontal(|ui| {
                     for (idx, label) in [(0u8, "For you"), (1, "Following"), (2, "Following tags")] {
                         let active = self.home_tab == idx;
                         let resp = ui.selectable_label(
@@ -906,8 +910,12 @@ impl NebronNativeApp {
             // Right Sidebar: Suggested for you + Keyboard shortcuts (matches web layout!)
             if show_right {
                 ui.add_space(20.0);
-                ui.allocate_ui(Vec2::new(right_w, ui.available_height()), |ui| {
-                    egui::Frame::none()
+                ui.allocate_ui_with_layout(
+                    Vec2::new(right_w, 0.0),
+                    Layout::top_down(Align::LEFT),
+                    |ui| {
+                        ui.set_width(right_w);
+                        egui::Frame::none()
                         .fill(colors::CARD)
                         .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
                         .rounding(Rounding::same(14.0))

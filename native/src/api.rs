@@ -161,7 +161,13 @@ impl NebronApi {
                                 .iter()
                                 .filter_map(|item| {
                                     let p = item.get("post").cloned().unwrap_or_else(|| item.clone());
-                                    serde_json::from_value::<PostItem>(p).ok()
+                                    match serde_json::from_value::<PostItem>(p.clone()) {
+                                        Ok(ok) => Some(ok),
+                                        Err(e) => {
+                                            eprintln!("[nebron-native] post parse err: {} | keys={:?}", e, p.as_object().map(|o| o.keys().collect::<Vec<_>>()));
+                                            None
+                                        }
+                                    }
                                 })
                                 .filter(|p| !p.id.is_empty() || !p.content.is_empty())
                                 .collect();

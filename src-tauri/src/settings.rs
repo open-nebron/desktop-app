@@ -5,6 +5,21 @@ use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_SERVER_URL: &str = "https://app.nebron.live";
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+pub fn clamp_zoom(factor: f64) -> f64 {
+    if !factor.is_finite() {
+        return 1.0;
+    }
+    (factor.clamp(0.7, 1.5) * 20.0).round() / 20.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettings {
@@ -16,6 +31,10 @@ pub struct DesktopSettings {
     pub mute_shortcut: String,
     pub deafen_shortcut: String,
     pub notifications_enabled: bool,
+    #[serde(default = "default_true")]
+    pub badge_on_tray: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom_factor: f64,
 }
 
 impl Default for DesktopSettings {
@@ -29,6 +48,8 @@ impl Default for DesktopSettings {
             mute_shortcut: "CommandOrControl+Shift+M".to_string(),
             deafen_shortcut: "CommandOrControl+Shift+D".to_string(),
             notifications_enabled: true,
+            badge_on_tray: true,
+            zoom_factor: 1.0,
         }
     }
 }
@@ -44,6 +65,8 @@ pub struct DesktopSettingsPatch {
     pub mute_shortcut: Option<String>,
     pub deafen_shortcut: Option<String>,
     pub notifications_enabled: Option<bool>,
+    pub badge_on_tray: Option<bool>,
+    pub zoom_factor: Option<f64>,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {

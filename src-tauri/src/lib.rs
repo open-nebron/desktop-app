@@ -1,13 +1,15 @@
 mod settings;
 
 use settings::{
-    load_settings, normalize_server_url, save_settings, DesktopSettings, DesktopSettingsPatch,
+    clamp_zoom, load_settings, normalize_server_url, save_settings, DesktopSettings,
+    DesktopSettingsPatch,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -21,7 +23,90 @@ const TRAY_ID: &str = "nebron-tray";
 pub struct AppRuntimeState {
     settings: Mutex<DesktopSettings>,
     voice_active: AtomicBool,
+    unread_count: AtomicU32,
     quitting: AtomicBool,
+}
+
+fn build_tray_icon(with_badge: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    let base = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+    let w = base.width();
+    let h = base.height();
+    let mut rgba = base.rgba().to_vec();
+
+    if with_badge && w >= 12 && h >= 12 {
+        let radius = ((w.min(h) as f32) * 0.22).max(4.0);
+        let border = (radius * 0.28).max(1.2);
+        let cx = (w as f32) - radius - 1.0;
+        let cy = radius + 1.0;
+
+        for y in 0..h {
+            for x in 0..w {
+                let dx = (x as f32) + 0.5 - cx;
+                let dy = (y as f32) + 0.5 - cy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let idx = ((y * w + x) * 4) as usize;
+                if dist <= radius {
+                    // Crisp coral-red notification badge dot
+                    rgba[idx] = 239;
+                    rgba[idx + 1] = 68;
+                    rgba[idx + 2] = 68;
+                    rgba[idx + 3] = 255;
+                } else if dist <= radius + border {
+                    // Dark ring separator so the badge pops on light & dark bars
+                    rgba[idx] = 15;
+                    rgba[idx + 1] = 15;
+                    rgba[idx + 2] = 18;
+                    rgba[idx + 3] = 255;
+                }
+            }
+        }
+    }
+
+    Ok(tauri::image::Image::new_owned(rgba, w, h))
+}
+
+fn refresh_tray_presentation(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppRuntimeState>() else {
+        return;
+    };
+    let count = state.unread_count.load(Ordering::Relaxed);
+    let in_voice = state.voice_active.load(Ordering::Relaxed);
+    let badge_enabled = state
+        .settings
+        .lock()
+        .map(|s| s.badge_on_tray)
+        .unwrap_or(true);
+
+    let title = if count > 0 {
+        format!("({}) Nebron", count)
+    } else {
+        "Nebron".to_string()
+    };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(&title);
+    }
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let tooltip = match (count > 0, in_voice) {
+            (true, true) => format!("Nebron — {} unread • In Voice", count),
+            (true, false) => format!("Nebron — {} unread", count),
+            (false, true) => "Nebron — In Voice".to_string(),
+            (false, false) => "Nebron".to_string(),
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
+        if let Ok(icon) = build_tray_icon(count > 0 && badge_enabled) {
+            let _ = tray.set_icon(Some(icon));
+        }
+    }
+}
+
+fn inject_bridge(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let version = app.package_info().version.to_string();
+    let preamble = format!("window.__NEBRON_DESKTOP_VERSION__ = {:?};\n", version);
+    let _ = win.eval(&format!("{}{}", preamble, include_str!("bridge.js")));
 }
 
 #[derive(serde::Serialize)]
@@ -186,13 +271,57 @@ fn save_desktop_settings(
     if let Some(v) = patch.notifications_enabled {
         current.notifications_enabled = v;
     }
+    if let Some(v) = patch.badge_on_tray {
+        current.badge_on_tray = v;
+    }
+    let zoom_changed = patch.zoom_factor.map(|z| {
+        let clamped = clamp_zoom(z);
+        current.zoom_factor = clamped;
+        clamped
+    });
 
     let snapshot = current.clone();
     drop(current);
 
     save_settings(&app, &snapshot)?;
     register_global_shortcuts(&app, &snapshot);
+    refresh_tray_presentation(&app);
+    if let Some(z) = zoom_changed {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_zoom(z);
+        }
+    }
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_zoom(app: AppHandle, state: State<'_, AppRuntimeState>, factor: f64) -> Result<f64, String> {
+    let clamped = clamp_zoom(factor);
+    let snapshot = {
+        let mut current = state
+            .settings
+            .lock()
+            .map_err(|_| "Failed to acquire settings lock".to_string())?;
+        current.zoom_factor = clamped;
+        current.clone()
+    };
+    save_settings(&app, &snapshot)?;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_zoom(clamped);
+    }
+    Ok(clamped)
+}
+
+#[tauri::command]
+fn reload_app(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.eval("window.location.reload();");
+    }
+}
+
+#[tauri::command]
+fn focus_window(app: AppHandle) {
+    focus_main_window(&app);
 }
 
 #[tauri::command]
@@ -212,28 +341,19 @@ async fn probe_server(url: String) -> bool {
 }
 
 #[tauri::command]
-fn set_unread_badge(app: AppHandle, count: u32) {
-    let title = if count > 0 {
-        format!("({}) Nebron", count)
-    } else {
-        "Nebron".to_string()
-    };
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_title(&title);
-    }
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let tooltip = if count > 0 {
-            format!("Nebron — {} unread", count)
-        } else {
-            "Nebron".to_string()
-        };
-        let _ = tray.set_tooltip(Some(&tooltip));
+fn set_unread_badge(app: AppHandle, state: State<'_, AppRuntimeState>, count: u32) {
+    let prev = state.unread_count.swap(count, Ordering::Relaxed);
+    if prev != count {
+        refresh_tray_presentation(&app);
     }
 }
 
 #[tauri::command]
-fn set_voice_active(state: State<'_, AppRuntimeState>, active: bool) {
-    state.voice_active.store(active, Ordering::Relaxed);
+fn set_voice_active(app: AppHandle, state: State<'_, AppRuntimeState>, active: bool) {
+    let prev = state.voice_active.swap(active, Ordering::Relaxed);
+    if prev != active {
+        refresh_tray_presentation(&app);
+    }
 }
 
 #[tauri::command]
@@ -302,6 +422,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open Nebron", true, None::<&str>)?;
     let mute_item = MenuItem::with_id(app, "toggle_mute", "Toggle Mute", true, None::<&str>)?;
     let deafen_item = MenuItem::with_id(app, "toggle_deafen", "Toggle Deafen", true, None::<&str>)?;
+    let leave_vc_item =
+        MenuItem::with_id(app, "leave_voice", "Leave Voice / Call", true, None::<&str>)?;
     let switcher_item = MenuItem::with_id(
         app,
         "quick_switcher",
@@ -309,6 +431,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let reload_item = MenuItem::with_id(app, "reload", "Reload Nebron", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let settings_item = MenuItem::with_id(app, "settings", "Desktop Settings", true, None::<&str>)?;
     let update_item = MenuItem::with_id(
@@ -327,7 +450,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             &open_item,
             &mute_item,
             &deafen_item,
+            &leave_vc_item,
             &switcher_item,
+            &reload_item,
             &sep1,
             &settings_item,
             &update_item,
@@ -336,7 +461,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+    let icon = build_tray_icon(false)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -346,6 +471,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "open" => focus_main_window(app),
             "toggle_mute" => dispatch_to_web(app, "toggle_mute", None),
             "toggle_deafen" => dispatch_to_web(app, "toggle_deafen", None),
+            "leave_voice" => dispatch_to_web(app, "leave_voice", None),
+            "reload" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.eval("window.location.reload();");
+                }
+            }
             "quick_switcher" => {
                 focus_main_window(app);
                 dispatch_to_web(app, "open_quick_switcher", None);
@@ -428,12 +559,17 @@ pub fn run() {
             app.manage(AppRuntimeState {
                 settings: Mutex::new(loaded.clone()),
                 voice_active: AtomicBool::new(false),
+                unread_count: AtomicU32::new(0),
                 quitting: AtomicBool::new(false),
             });
 
-            // Inject native bridge into every loaded web page (incl. app.nebron.live)
+            // Apply saved zoom & inject native bridge into the main webview
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.eval(include_str!("bridge.js"));
+                let zoom = clamp_zoom(loaded.zoom_factor);
+                if (zoom - 1.0).abs() > f64::EPSILON {
+                    let _ = win.set_zoom(zoom);
+                }
+                inject_bridge(app.handle());
                 if loaded.start_minimized || std::env::args().any(|a| a == "--minimized") {
                     let _ = win.hide();
                 }
@@ -483,13 +619,28 @@ pub fn run() {
                 }
             }
         })
-        .on_page_load(|webview, _payload| {
-            let _ = webview.eval(include_str!("bridge.js"));
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                inject_bridge(webview.app_handle());
+                if let Some(state) = webview.app_handle().try_state::<AppRuntimeState>() {
+                    if let Ok(settings) = state.settings.lock() {
+                        let zoom = clamp_zoom(settings.zoom_factor);
+                        if (zoom - 1.0).abs() > f64::EPSILON {
+                            if let Some(win) = webview.app_handle().get_webview_window("main") {
+                                let _ = win.set_zoom(zoom);
+                            }
+                        }
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_info,
             get_desktop_settings,
             save_desktop_settings,
+            set_zoom,
+            reload_app,
+            focus_window,
             probe_server,
             set_unread_badge,
             set_voice_active,

@@ -18,6 +18,15 @@ const launchStartupInput = document.getElementById('launch-startup') as HTMLInpu
 const pttShortcutInput = document.getElementById('ptt-shortcut') as HTMLInputElement;
 const versionLabel = document.getElementById('version-label') as HTMLSpanElement;
 
+let retryTimer: number | null = null;
+
+function clearRetryTimer() {
+  if (retryTimer !== null) {
+    window.clearInterval(retryTimer);
+    retryTimer = null;
+  }
+}
+
 async function loadSettings(): Promise<DesktopSettings> {
   try {
     return await invoke<DesktopSettings>('get_desktop_settings');
@@ -27,10 +36,12 @@ async function loadSettings(): Promise<DesktopSettings> {
       closeToTray: true,
       startMinimized: false,
       launchOnStartup: false,
-      pttShortcut: 'CommandOrControl+Shift+M',
+      pttShortcut: '',
       muteShortcut: 'CommandOrControl+Shift+M',
       deafenShortcut: 'CommandOrControl+Shift+D',
       notificationsEnabled: true,
+      badgeOnTray: true,
+      zoomFactor: 1.0,
     };
   }
 }
@@ -57,6 +68,7 @@ function normalizeUrl(raw: string): string {
 }
 
 async function probeAndLaunch(url: string) {
+  clearRetryTimer();
   errorPanel.classList.add('hidden');
   settingsPanel.classList.add('hidden');
   spinner.classList.remove('hidden');
@@ -72,9 +84,19 @@ async function probeAndLaunch(url: string) {
   } catch (err) {
     spinner.classList.add('hidden');
     statusText.textContent = 'Unable to connect';
-    errorDetail.textContent =
-      err instanceof Error ? err.message : `Could not reach ${url}.`;
+    const baseMsg = err instanceof Error ? err.message : `Could not reach ${url}.`;
+    let seconds = 10;
+    errorDetail.textContent = `${baseMsg} Retrying in ${seconds}s…`;
     errorPanel.classList.remove('hidden');
+    retryTimer = window.setInterval(() => {
+      seconds -= 1;
+      if (seconds <= 0) {
+        clearRetryTimer();
+        void probeAndLaunch(url);
+      } else {
+        errorDetail.textContent = `${baseMsg} Retrying in ${seconds}s…`;
+      }
+    }, 1000);
   }
 }
 
@@ -105,6 +127,7 @@ retryBtn.addEventListener('click', () => {
 });
 
 settingsToggle.addEventListener('click', () => {
+  clearRetryTimer();
   settingsPanel.classList.toggle('hidden');
 });
 

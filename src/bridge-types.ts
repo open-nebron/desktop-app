@@ -7,6 +7,8 @@ export interface DesktopSettings {
   muteShortcut: string;
   deafenShortcut: string;
   notificationsEnabled: boolean;
+  badgeOnTray: boolean;
+  zoomFactor: number;
 }
 
 export interface NebronDesktopBridge {
@@ -15,6 +17,9 @@ export interface NebronDesktopBridge {
   platform: string;
   getSettings: () => Promise<DesktopSettings>;
   saveSettings: (settings: Partial<DesktopSettings>) => Promise<DesktopSettings>;
+  setZoom: (factor: number) => Promise<number>;
+  reload: () => Promise<void>;
+  focusWindow: () => Promise<void>;
   setUnreadBadge: (count: number) => Promise<void>;
   setVoiceActive: (active: boolean) => Promise<void>;
   showNotification: (title: string, body: string) => Promise<void>;

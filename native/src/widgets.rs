@@ -32,7 +32,7 @@ pub fn draw_feed_skeleton(ui: &mut Ui, count: usize) {
         let phase = i as f32 * 0.7;
         egui::Frame::none()
             .fill(colors::CARD)
-            .stroke(egui::Stroke::new(1.0, colors::BORDER_SUBTLE))
+            .stroke(egui::Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
             .rounding(Rounding::same(12.0))
             .inner_margin(egui::Margin::same(16.0))
             .show(ui, |ui| {

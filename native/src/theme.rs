@@ -19,7 +19,6 @@ pub mod colors {
     pub const DIM: Color32 = Color32::from_rgb(100, 100, 110);
 
     pub const INDIGO: Color32 = Color32::from_rgb(99, 102, 241);   // #6366f1
-    pub const INDIGO_HOVER: Color32 = Color32::from_rgb(79, 70, 229);
     pub const INDIGO_SOFT: Color32 = Color32::from_rgba_premultiplied(99, 102, 241, 36);
     pub const CYAN: Color32 = Color32::from_rgb(34, 211, 238);     // #22d3ee
     pub const EMERALD: Color32 = Color32::from_rgb(52, 211, 153);  // #34d399
@@ -38,29 +37,29 @@ pub fn apply_nebron_theme(ctx: &egui::Context) {
     visuals.extreme_bg_color = colors::BG;
     visuals.faint_bg_color = colors::SURFACE;
     visuals.selection.bg_fill = colors::INDIGO_SOFT;
-    visuals.selection.stroke = Stroke::new(1.0, colors::INDIGO);
+    visuals.selection.stroke = Stroke::new(1.0_f32, colors::INDIGO);
 
     visuals.widgets.noninteractive.bg_fill = colors::CARD;
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, colors::TEXT);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, colors::BORDER);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, colors::BORDER);
     visuals.widgets.noninteractive.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.inactive.bg_fill = colors::SURFACE;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, colors::TEXT_SECONDARY);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colors::BORDER);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, colors::TEXT_SECONDARY);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, colors::BORDER);
     visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.hovered.bg_fill = colors::SURFACE_HOVER;
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, colors::TEXT);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, colors::INDIGO);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, colors::INDIGO);
     visuals.widgets.hovered.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.active.bg_fill = colors::INDIGO;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.active.rounding = egui::Rounding::same(8.0);
 
     visuals.window_rounding = egui::Rounding::same(12.0);
-    visuals.window_stroke = Stroke::new(1.0, colors::BORDER);
+    visuals.window_stroke = Stroke::new(1.0_f32, colors::BORDER);
 
     let mut style = Style {
         visuals,

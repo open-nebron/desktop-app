@@ -457,7 +457,7 @@ impl NebronNativeApp {
         ui.painter().circle_stroke(
             rect.center(),
             size * 0.5,
-            Stroke::new(1.0, colors::INDIGO),
+            Stroke::new(1.0_f32, colors::INDIGO),
         );
         let initial = initials_source
             .chars()
@@ -480,7 +480,7 @@ impl NebronNativeApp {
                 ui.with_layout(Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
                     egui::Frame::none()
                         .fill(colors::CARD)
-                        .stroke(Stroke::new(1.0, colors::BORDER))
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER))
                         .rounding(Rounding::same(16.0))
                         .inner_margin(Margin::same(28.0))
                         .show(ui, |ui| {
@@ -505,7 +505,7 @@ impl NebronNativeApp {
                             if let Some(err) = &self.auth_error {
                                 egui::Frame::none()
                                     .fill(Color32::from_rgba_premultiplied(248, 113, 113, 25))
-                                    .stroke(Stroke::new(1.0, colors::DANGER))
+                                    .stroke(Stroke::new(1.0_f32, colors::DANGER))
                                     .rounding(Rounding::same(8.0))
                                     .inner_margin(Margin::same(10.0))
                                     .show(ui, |ui| {
@@ -618,7 +618,7 @@ impl NebronNativeApp {
         // Native post composer card
         egui::Frame::none()
             .fill(colors::CARD)
-            .stroke(Stroke::new(1.0, colors::BORDER))
+            .stroke(Stroke::new(1.0_f32, colors::BORDER))
             .rounding(Rounding::same(12.0))
             .inner_margin(Margin::same(12.0))
             .show(ui, |ui| {
@@ -667,7 +667,7 @@ impl NebronNativeApp {
         if self.feed.is_empty() {
             egui::Frame::none()
                 .fill(colors::CARD)
-                .stroke(Stroke::new(1.0, colors::BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
                 .rounding(Rounding::same(12.0))
                 .inner_margin(Margin::same(24.0))
                 .show(ui, |ui| {
@@ -687,7 +687,7 @@ impl NebronNativeApp {
         for post in posts {
             egui::Frame::none()
                 .fill(colors::CARD)
-                .stroke(Stroke::new(1.0, colors::BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
                 .rounding(Rounding::same(12.0))
                 .inner_margin(Margin::same(14.0))
                 .show(ui, |ui| {
@@ -1638,7 +1638,7 @@ impl NebronNativeApp {
         let stats = self.cache.stats();
         egui::Frame::none()
             .fill(colors::CARD)
-            .stroke(Stroke::new(1.0, colors::BORDER))
+            .stroke(Stroke::new(1.0_f32, colors::BORDER))
             .rounding(Rounding::same(12.0))
             .inner_margin(Margin::same(16.0))
             .show(ui, |ui| {
@@ -1683,7 +1683,7 @@ impl NebronNativeApp {
         ui.add_space(10.0);
         egui::Frame::none()
             .fill(colors::CARD)
-            .stroke(Stroke::new(1.0, colors::BORDER))
+            .stroke(Stroke::new(1.0_f32, colors::BORDER))
             .rounding(Rounding::same(12.0))
             .inner_margin(Margin::same(16.0))
             .show(ui, |ui| {
@@ -2229,25 +2229,6 @@ impl NebronNativeApp {
         }
     }
 
-    fn draw_phase_placeholder(&mut self, ui: &mut egui::Ui, title: &str, phase: &str) {
-        ui.label(RichText::new(title).size(20.0).strong());
-        ui.add_space(8.0);
-        egui::Frame::none()
-            .fill(colors::CARD)
-            .stroke(Stroke::new(1.0, colors::BORDER))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::same(20.0))
-            .show(ui, |ui| {
-                ui.label(RichText::new(format!("Scheduled for {}", phase)).strong().color(colors::CYAN));
-                ui.label(
-                    RichText::new("Native shell, routing, SQLite cache, and shimmer skeleton loaders are wired and ready.")
-                        .size(12.0)
-                        .color(colors::MUTED),
-                );
-            });
-        ui.add_space(12.0);
-        draw_list_skeleton(ui, 3);
-    }
 }
 
 impl eframe::App for NebronNativeApp {
@@ -2279,7 +2260,7 @@ impl eframe::App for NebronNativeApp {
                 egui::Frame::none()
                     .fill(colors::RAIL)
                     .inner_margin(Margin::symmetric(8.0, 12.0))
-                    .stroke(Stroke::new(1.0, colors::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
@@ -2337,7 +2318,7 @@ impl eframe::App for NebronNativeApp {
                 egui::Frame::none()
                     .fill(colors::SIDEBAR)
                     .inner_margin(Margin::same(12.0))
-                    .stroke(Stroke::new(1.0, colors::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -2372,7 +2353,7 @@ impl eframe::App for NebronNativeApp {
                     )
                     .fill(if active { colors::INDIGO_SOFT } else { Color32::TRANSPARENT })
                     .stroke(Stroke::new(
-                        if active { 1.0 } else { 0.0 },
+                        if active { 1.0_f32 } else { 0.0_f32 },
                         colors::INDIGO,
                     ))
                     .min_size(Vec2::new(ui.available_width(), 32.0));

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub struct PkceAuth {
-    pub state: String,
+    pub _state: String,
     pub code_verifier: String,
     pub browser_url: String,
 }
@@ -22,7 +22,7 @@ pub fn create_browser_pkce_auth(server_url: &str) -> PkceAuth {
     rand::thread_rng().fill_bytes(&mut state_bytes);
     rand::thread_rng().fill_bytes(&mut verifier_bytes);
 
-    let state = format!("dsk.{}", URL_SAFE_NO_PAD.encode(state_bytes));
+    let _state = format!("dsk.{}", URL_SAFE_NO_PAD.encode(state_bytes));
     let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
 
     let mut hasher = Sha256::new();
@@ -33,11 +33,11 @@ pub fn create_browser_pkce_auth(server_url: &str) -> PkceAuth {
     let browser_url = format!(
         "{}/login?desktop_oauth=1&state={}&code_challenge={}",
         base,
-        urlencoding_minimal(&state),
+        urlencoding_minimal(&_state),
         urlencoding_minimal(&challenge)
     );
     PkceAuth {
-        state,
+        _state,
         code_verifier,
         browser_url,
     }

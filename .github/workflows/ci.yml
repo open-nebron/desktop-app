@@ -2,7 +2,7 @@ name: Desktop CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/hybrid-local-native]
   pull_request:
     branches: [main]
 

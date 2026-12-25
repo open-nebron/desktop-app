@@ -1,6 +1,6 @@
 [package]
 name = "nebron-desktop"
-version = "1.0.0"
+version = "1.1.0"
 description = "Nebron native desktop client (Rust + Tauri v2)"
 authors = ["Nebron"]
 edition = "2021"

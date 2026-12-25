@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Nebron",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "live.nebron.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -44,7 +44,7 @@
       "icons/icon.png"
     ],
     "category": "SocialNetworking",
-    "shortDescription": "Chat, Spaces, Voice & Reels — Nebron Desktop",
+    "shortDescription": "Chat, Spaces, Voice & Reels \u2014 Nebron Desktop",
     "longDescription": "Fast, lightweight native desktop app for Nebron powered by Rust and Tauri v2.",
     "windows": {
       "webviewInstallMode": {
@@ -64,7 +64,9 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["nebron"]
+        "schemes": [
+          "nebron"
+        ]
       }
     },
     "updater": {

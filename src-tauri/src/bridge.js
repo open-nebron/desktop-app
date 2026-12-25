@@ -169,9 +169,49 @@
     }
   }
 
-  // Intercept window.open for external HTTP(S) links so they open in the system browser
+  // Intercept window.open: keep OAuth popups in-app (same tab), open other external links in system browser
+  function isOAuthPopup(url, target) {
+    const t = String(target || '').toLowerCase();
+    if (t.startsWith('zenux_social_') || t.startsWith('zenux_connect_') || t.includes('oauth')) {
+      return true;
+    }
+    if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+    try {
+      const parsed = new URL(url);
+      const h = parsed.hostname.toLowerCase();
+      const p = parsed.pathname.toLowerCase();
+      if (h === 'api.auth.zenuxs.in' && (p.includes('/social/') || p.includes('/oauth/'))) return true;
+      if (h === 'accounts.google.com') return true;
+      if (h === 'github.com' && p.startsWith('/login/oauth')) return true;
+      if (h === 'discord.com' && p.startsWith('/oauth2')) return true;
+      return false;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function stripSocialPopupParam(rawUrl) {
+    try {
+      const outer = new URL(rawUrl, window.location.origin);
+      const nested = outer.searchParams.get('redirect');
+      if (nested && nested.includes('social_popup=')) {
+        const inner = new URL(nested, window.location.origin);
+        inner.searchParams.delete('social_popup');
+        outer.searchParams.set('redirect', inner.pathname + inner.search + inner.hash);
+        return outer.toString();
+      }
+      return outer.toString();
+    } catch (_err) {
+      return rawUrl;
+    }
+  }
+
   const nativeWindowOpen = window.open.bind(window);
   window.open = function (url, target, features) {
+    if (url && isOAuthPopup(url, target)) {
+      window.location.href = stripSocialPopupParam(String(url));
+      return window;
+    }
     if (isExternalHttpUrl(url)) {
       invokeSafe('open_external_url', { url }).catch(() => undefined);
       return null;
@@ -237,14 +277,15 @@
     attachTitleObserver();
   }
 
-  // Open non-Nebron links safely in the user's system browser
+  // Open non-Nebron links safely in the user's system browser (only while on Nebron itself, never mid-OAuth)
   document.addEventListener(
     'click',
     (e) => {
+      if (!isInternalHost(window.location.hostname)) return;
       const anchor = e.target && e.target.closest ? e.target.closest('a[href]') : null;
       if (!anchor) return;
       const href = anchor.getAttribute('href') || '';
-      if (isExternalHttpUrl(href)) {
+      if (isExternalHttpUrl(href) && !isOAuthPopup(href, anchor.getAttribute('target'))) {
         e.preventDefault();
         invokeSafe('open_external_url', { url: href }).catch(() => undefined);
       }

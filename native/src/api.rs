@@ -1,6 +1,6 @@
 use crate::models::{
     ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
-    UserProfile,
+    TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -141,10 +141,10 @@ impl NebronApi {
     }
 
     pub async fn fetch_feed(&self, token: &str) -> Result<Vec<PostItem>, String> {
-        // Try recommendation feed first, fall back to core posts feed
+        // Try core feed first, fall back to popular posts
         let candidates = [
-            format!("{}/api/recommendation/recommendations/feed?limit=20", self.base_url),
-            format!("{}/api/core/posts?limit=20", self.base_url),
+            format!("{}/api/core/feed?limit=25", self.base_url),
+            format!("{}/api/core/posts/popular?limit=25", self.base_url),
         ];
         for url in candidates {
             if let Ok(res) = self.client.get(&url).bearer_auth(token).send().await {
@@ -542,6 +542,160 @@ impl NebronApi {
             return Err(format!("HTTP {}", res.status().as_u16()));
         }
         Ok(())
+    }
+
+    pub async fn create_post(&self, token: &str, content: &str) -> Result<PostItem, String> {
+        let url = format!("{}/api/core/posts", self.base_url);
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "content": content }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status();
+        let val: Value = res.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let msg = val
+                .pointer("/error/message")
+                .or_else(|| val.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Failed to publish post");
+            return Err(format!("{} (HTTP {})", msg, status.as_u16()));
+        }
+        let inner = val.get("post").cloned().unwrap_or(val);
+        serde_json::from_value::<PostItem>(inner).map_err(|e| e.to_string())
+    }
+
+    pub async fn toggle_like_post(
+        &self,
+        token: &str,
+        post_id: &str,
+        like: bool,
+    ) -> Result<(), String> {
+        let url = format!("{}/api/core/posts/{}/like", self.base_url, post_id);
+        let req = if like {
+            self.client.post(&url)
+        } else {
+            self.client.delete(&url)
+        };
+        let res = req.bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub async fn toggle_save_post(
+        &self,
+        token: &str,
+        post_id: &str,
+        save: bool,
+    ) -> Result<(), String> {
+        let url = format!("{}/api/core/posts/{}/save", self.base_url, post_id);
+        let req = if save {
+            self.client.post(&url)
+        } else {
+            self.client.delete(&url)
+        };
+        let res = req.bearer_auth(token).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub async fn fetch_explore(&self, token: &str) -> Result<(Vec<PostItem>, Vec<TrendingHashtag>), String> {
+        let pop_url = format!("{}/api/core/posts/popular?limit=20", self.base_url);
+        let tag_url = format!("{}/api/core/hashtags/trending?limit=10", self.base_url);
+        let (pop_res, tag_res) = tokio::join!(
+            self.client.get(&pop_url).bearer_auth(token).send(),
+            self.client.get(&tag_url).bearer_auth(token).send(),
+        );
+        let posts = match pop_res {
+            Ok(r) if r.status().is_success() => r
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.as_array().cloned().or_else(|| v.get("posts").and_then(|x| x.as_array()).cloned()))
+                .map(|arr| {
+                    arr.into_iter()
+                        .filter_map(|item| serde_json::from_value::<PostItem>(item).ok())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let tags = match tag_res {
+            Ok(r) if r.status().is_success() => r
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.as_array().cloned().or_else(|| v.get("hashtags").and_then(|x| x.as_array()).cloned()))
+                .map(|arr| {
+                    arr.into_iter()
+                        .filter_map(|item| serde_json::from_value::<TrendingHashtag>(item).ok())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        Ok((posts, tags))
+    }
+
+    pub async fn fetch_saved_posts(&self, token: &str) -> Result<Vec<PostItem>, String> {
+        let url = format!("{}/api/core/users/me/saved/posts?limit=30", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .as_array()
+            .or_else(|| val.get("posts").and_then(|v| v.as_array()))
+            .or_else(|| val.get("data").and_then(|v| v.as_array()));
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| serde_json::from_value::<PostItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub async fn fetch_user_posts(&self, token: &str, user_id: &str) -> Result<Vec<PostItem>, String> {
+        let url = format!("{}/api/core/users/{}/posts?limit=20", self.base_url, user_id);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .as_array()
+            .or_else(|| val.get("posts").and_then(|v| v.as_array()))
+            .or_else(|| val.get("data").and_then(|v| v.as_array()));
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| serde_json::from_value::<PostItem>(item.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub async fn download_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {

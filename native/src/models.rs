@@ -141,9 +141,22 @@ pub struct PostItem {
     #[serde(default)]
     pub shares_count: u64,
     #[serde(default)]
+    pub liked: bool,
+    #[serde(default)]
+    pub saved: bool,
+    #[serde(default)]
     pub created_at: Option<String>,
     #[serde(default)]
     pub media_urls: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TrendingHashtag {
+    #[serde(alias = "name", default)]
+    pub tag: String,
+    #[serde(alias = "postsCount", default)]
+    pub count: u64,
 }
 
 impl PostItem {

@@ -3,7 +3,7 @@ use crate::cache::{clear_session, load_session, load_settings, save_session, sav
 use crate::ipc::start_ipc_listener;
 use crate::models::{
     ChannelItem, ChatMessage, ConversationItem, MentionItem, NativeSettings, PostItem, Route,
-    SpaceItem, SpaceMember, StoredSession, UserProfile,
+    SpaceItem, SpaceMember, StoredSession, TrendingHashtag, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -40,6 +40,13 @@ pub struct NebronNativeApp {
     channel_chat_input: String,
     mentions: Vec<MentionItem>,
     mentions_loading: bool,
+    explore_posts: Vec<PostItem>,
+    trending_tags: Vec<TrendingHashtag>,
+    explore_loading: bool,
+    saved_posts: Vec<PostItem>,
+    saved_loading: bool,
+    profile_posts: Vec<PostItem>,
+    profile_loading: bool,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
@@ -131,6 +138,13 @@ impl NebronNativeApp {
             channel_chat_input: String::new(),
             mentions: Vec::new(),
             mentions_loading: true,
+            explore_posts: Vec::new(),
+            trending_tags: Vec::new(),
+            explore_loading: true,
+            saved_posts: Vec::new(),
+            saved_loading: true,
+            profile_posts: Vec::new(),
+            profile_loading: true,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
             conversations_loading,
@@ -195,6 +209,13 @@ impl NebronNativeApp {
         self.sync_label = "Syncing…".to_string();
         self.worker.preload_all(self.api(), token.clone(), ctx.clone());
         self.worker.load_mentions(self.api(), token.clone(), ctx.clone());
+        self.worker.load_explore(self.api(), token.clone(), ctx.clone());
+        self.worker.load_saved(self.api(), token.clone(), ctx.clone());
+        if let Some(uid) = self.session.as_ref().and_then(|s| s.user.as_ref()).map(|u| u.user_id.clone()) {
+            if !uid.is_empty() && uid != "guest" {
+                self.worker.load_profile_posts(self.api(), token.clone(), uid, ctx.clone());
+            }
+        }
         if let Some(sid) = self.selected_space_id.clone() {
             self.worker.load_channels(self.api(), token, sid, ctx.clone());
         }
@@ -286,6 +307,25 @@ impl NebronNativeApp {
                     for m in &mut self.mentions {
                         m.read = true;
                     }
+                }
+                WorkerEvent::PostCreated(post) => {
+                    self.feed.insert(0, post.clone());
+                    self.profile_posts.insert(0, post);
+                    self.cache.set_feed(&self.feed);
+                    self.sync_label = "Published".to_string();
+                }
+                WorkerEvent::ExploreLoaded { posts, tags } => {
+                    self.explore_posts = posts;
+                    self.trending_tags = tags;
+                    self.explore_loading = false;
+                }
+                WorkerEvent::SavedLoaded(posts) => {
+                    self.saved_posts = posts;
+                    self.saved_loading = false;
+                }
+                WorkerEvent::ProfilePostsLoaded(posts) => {
+                    self.profile_posts = posts;
+                    self.profile_loading = false;
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -562,15 +602,23 @@ impl NebronNativeApp {
                             .color(colors::DIM),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let _ = ui.add_enabled(
-                            !self.composer_text.trim().is_empty(),
-                            egui::Button::new("Post").fill(colors::INDIGO),
-                        );
-                        ui.label(
-                            RichText::new("Phase 4 wires live posting")
-                                .size(10.5)
-                                .color(colors::DIM),
-                        );
+                        let token_opt = self
+                            .session
+                            .as_ref()
+                            .map(|s| s.access_token.clone())
+                            .filter(|t| !t.is_empty());
+                        let can_post = !self.composer_text.trim().is_empty() && token_opt.is_some();
+                        if ui
+                            .add_enabled(can_post, egui::Button::new("Post").fill(colors::INDIGO))
+                            .clicked()
+                        {
+                            if let Some(tok) = token_opt {
+                                let content = self.composer_text.trim().to_string();
+                                self.composer_text.clear();
+                                self.sync_label = "Publishing…".to_string();
+                                self.worker.create_post(self.api(), tok, content, ctx.clone());
+                            }
+                        }
                     });
                 });
             });
@@ -630,12 +678,39 @@ impl NebronNativeApp {
                         ui.label(RichText::new(&post.content).size(13.5).color(colors::TEXT_SECONDARY));
                     }
                     ui.add_space(8.0);
+                    let token_opt = self
+                        .session
+                        .as_ref()
+                        .map(|s| s.access_token.clone())
+                        .filter(|t| !t.is_empty());
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("♥ {}", post.likes_count))
-                                .size(11.5)
-                                .color(colors::MUTED),
-                        );
+                        let like_label = if post.liked {
+                            format!("♥ {}", post.likes_count)
+                        } else {
+                            format!("♡ {}", post.likes_count)
+                        };
+                        if ui
+                            .small_button(RichText::new(like_label).color(if post.liked {
+                                colors::ROSE
+                            } else {
+                                colors::MUTED
+                            }))
+                            .clicked()
+                        {
+                            let next = !post.liked;
+                            if let Some(p) = self.feed.iter_mut().find(|x| x.id == post.id) {
+                                p.liked = next;
+                                p.likes_count = if next {
+                                    p.likes_count + 1
+                                } else {
+                                    p.likes_count.saturating_sub(1)
+                                };
+                            }
+                            if let Some(tok) = &token_opt {
+                                self.worker
+                                    .toggle_like(self.api(), tok.clone(), post.id.clone(), next);
+                            }
+                        }
                         ui.label(
                             RichText::new(format!("💬 {}", post.comments_count))
                                 .size(11.5)
@@ -646,6 +721,30 @@ impl NebronNativeApp {
                                 .size(11.5)
                                 .color(colors::MUTED),
                         );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let save_label = if post.saved { "★ Saved" } else { "☆ Save" };
+                            if ui
+                                .small_button(RichText::new(save_label).color(if post.saved {
+                                    colors::AMBER
+                                } else {
+                                    colors::MUTED
+                                }))
+                                .clicked()
+                            {
+                                let next = !post.saved;
+                                if let Some(p) = self.feed.iter_mut().find(|x| x.id == post.id) {
+                                    p.saved = next;
+                                }
+                                if let Some(tok) = &token_opt {
+                                    self.worker.toggle_save(
+                                        self.api(),
+                                        tok.clone(),
+                                        post.id.clone(),
+                                        next,
+                                    );
+                                }
+                            }
+                        });
                     });
                 });
             ui.add_space(10.0);
@@ -1580,6 +1679,195 @@ impl NebronNativeApp {
             });
     }
 
+    fn draw_simple_post_card(&mut self, ui: &mut egui::Ui, post: &PostItem, ctx: &egui::Context) {
+        egui::Frame::none()
+            .fill(colors::CARD)
+            .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::same(14.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let author = post.display_author();
+                    self.draw_avatar(ui, post.avatar_url(), &author, 34.0, ctx);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&author).strong().size(13.0));
+                        let handle = post.display_handle();
+                        if !handle.is_empty() {
+                            ui.label(RichText::new(handle).size(11.0).color(colors::MUTED));
+                        }
+                    });
+                });
+                if !post.content.trim().is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(&post.content).size(13.0).color(colors::TEXT_SECONDARY));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("♥ {}", post.likes_count))
+                            .size(11.0)
+                            .color(colors::MUTED),
+                    );
+                    ui.label(
+                        RichText::new(format!("💬 {}", post.comments_count))
+                            .size(11.0)
+                            .color(colors::MUTED),
+                    );
+                });
+            });
+        ui.add_space(8.0);
+    }
+
+    fn draw_explore(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Explore").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_explore(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        if !self.trending_tags.is_empty() {
+            egui::Frame::none()
+                .fill(colors::CARD)
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(Margin::same(12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("TRENDING HASHTAGS").size(10.0).strong().color(colors::MUTED));
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for t in &self.trending_tags {
+                            ui.label(
+                                RichText::new(format!("#{} ({})", t.tag, t.count))
+                                    .size(12.0)
+                                    .color(colors::CYAN),
+                            );
+                        }
+                    });
+                });
+            ui.add_space(10.0);
+        }
+
+        if self.explore_loading && self.explore_posts.is_empty() {
+            draw_feed_skeleton(ui, 3);
+            return;
+        }
+        let posts = self.explore_posts.clone();
+        if posts.is_empty() {
+            ui.label(RichText::new("No trending posts yet.").color(colors::MUTED));
+            return;
+        }
+        for p in &posts {
+            self.draw_simple_post_card(ui, p, ctx);
+        }
+    }
+
+    fn draw_saved(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Saved").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_saved(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        if self.saved_loading && self.saved_posts.is_empty() {
+            draw_feed_skeleton(ui, 3);
+            return;
+        }
+        let posts = self.saved_posts.clone();
+        if posts.is_empty() {
+            ui.label(RichText::new("No saved posts yet.").color(colors::MUTED));
+            return;
+        }
+        for p in &posts {
+            self.draw_simple_post_card(ui, p, ctx);
+        }
+    }
+
+    fn draw_profile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(user) = self.session.as_ref().and_then(|s| s.user.clone()) else {
+            ui.label(RichText::new("Not signed in.").color(colors::MUTED));
+            return;
+        };
+        let plan = user.premium_plan.as_deref().unwrap_or("free").to_lowercase();
+        let (border_col, emblem) = match plan.as_str() {
+            "crystel" => (Color32::from_rgb(168, 85, 247), "◆"),
+            "crystel_lite" => (colors::CYAN, "◇"),
+            _ => (colors::BORDER, ""),
+        };
+
+        egui::Frame::none()
+            .fill(colors::CARD)
+            .stroke(Stroke::new(if plan == "free" { 1.0_f32 } else { 1.5_f32 }, border_col))
+            .rounding(Rounding::same(14.0))
+            .inner_margin(Margin::same(18.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let label = user.label();
+                    self.draw_avatar(ui, user.avatar_url.as_deref(), &label, 56.0, ctx);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&label).size(19.0).strong());
+                            if !emblem.is_empty() {
+                                ui.label(RichText::new(emblem).size(16.0).color(border_col));
+                            }
+                        });
+                        if !user.username.is_empty() {
+                            ui.label(
+                                RichText::new(format!("@{}", user.username))
+                                    .size(12.5)
+                                    .color(colors::MUTED),
+                            );
+                        }
+                        if let Some(bio) = &user.bio {
+                            if !bio.trim().is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(bio).size(12.5).color(colors::TEXT_SECONDARY));
+                            }
+                        }
+                    });
+                });
+            });
+
+        ui.add_space(12.0);
+        ui.label(RichText::new("YOUR POSTS").size(10.5).strong().color(colors::MUTED));
+        ui.add_space(6.0);
+        if self.profile_loading && self.profile_posts.is_empty() {
+            draw_feed_skeleton(ui, 2);
+            return;
+        }
+        let posts = self.profile_posts.clone();
+        if posts.is_empty() {
+            ui.label(RichText::new("You haven't posted yet.").color(colors::MUTED));
+            return;
+        }
+        for p in &posts {
+            self.draw_simple_post_card(ui, p, ctx);
+        }
+    }
+
     fn draw_phase_placeholder(&mut self, ui: &mut egui::Ui, title: &str, phase: &str) {
         ui.label(RichText::new(title).size(20.0).strong());
         ui.add_space(8.0);
@@ -1780,11 +2068,11 @@ impl eframe::App for NebronNativeApp {
                         Route::Settings => self.draw_settings(ui, ctx),
                         Route::Reels => self.draw_phase_placeholder(ui, "Reels", "Phase 5 (Media & Video)"),
                         Route::Live => self.draw_phase_placeholder(ui, "Live", "Phase 5 (Media & Video)"),
-                        Route::Saved => self.draw_phase_placeholder(ui, "Saved", "Phase 4 (Social)"),
-                        Route::Explore => self.draw_phase_placeholder(ui, "Explore", "Phase 4 (Social)"),
+                        Route::Saved => self.draw_saved(ui, ctx),
+                        Route::Explore => self.draw_explore(ui, ctx),
                         Route::Mentions => self.draw_mentions(ui, ctx),
                         Route::Calls => self.draw_phase_placeholder(ui, "Calls", "Phase 6 (Voice & Video)"),
-                        Route::Profile => self.draw_phase_placeholder(ui, "Profile", "Phase 4 (Social)"),
+                        Route::Profile => self.draw_profile(ui, ctx),
                     }
                 });
             });

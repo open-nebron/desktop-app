@@ -2,7 +2,7 @@ use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
     ChannelItem, ChatMessage, ConversationItem, MentionItem, PostItem, SpaceItem, SpaceMember,
-    UserProfile,
+    TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -30,6 +30,13 @@ pub enum WorkerEvent {
     },
     MentionsLoaded(Vec<MentionItem>),
     MentionsMarkedRead,
+    PostCreated(PostItem),
+    ExploreLoaded {
+        posts: Vec<PostItem>,
+        tags: Vec<TrendingHashtag>,
+    },
+    SavedLoaded(Vec<PostItem>),
+    ProfilePostsLoaded(Vec<PostItem>),
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -205,6 +212,69 @@ impl BackgroundWorker {
         self.rt.spawn(async move {
             if let Ok(items) = api.fetch_mentions(&token).await {
                 let _ = tx.send(WorkerEvent::MentionsLoaded(items));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn create_post(&self, api: NebronApi, token: String, content: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            match api.create_post(&token, &content).await {
+                Ok(post) => {
+                    let _ = tx.send(WorkerEvent::PostCreated(post));
+                }
+                Err(e) => {
+                    let _ = tx.send(WorkerEvent::Error(format!("Post: {}", e)));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn toggle_like(&self, api: NebronApi, token: String, post_id: String, like: bool) {
+        self.rt.spawn(async move {
+            let _ = api.toggle_like_post(&token, &post_id, like).await;
+        });
+    }
+
+    pub fn toggle_save(&self, api: NebronApi, token: String, post_id: String, save: bool) {
+        self.rt.spawn(async move {
+            let _ = api.toggle_save_post(&token, &post_id, save).await;
+        });
+    }
+
+    pub fn load_explore(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok((posts, tags)) = api.fetch_explore(&token).await {
+                let _ = tx.send(WorkerEvent::ExploreLoaded { posts, tags });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_saved(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(posts) = api.fetch_saved_posts(&token).await {
+                let _ = tx.send(WorkerEvent::SavedLoaded(posts));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_profile_posts(
+        &self,
+        api: NebronApi,
+        token: String,
+        user_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(posts) = api.fetch_user_posts(&token, &user_id).await {
+                let _ = tx.send(WorkerEvent::ProfilePostsLoaded(posts));
                 ctx.request_repaint();
             }
         });

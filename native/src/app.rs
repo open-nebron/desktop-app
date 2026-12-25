@@ -4,7 +4,7 @@ use crate::ipc::start_ipc_listener;
 use crate::models::{
     format_relative_time, CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem,
     MentionItem, NativeSettings, PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession,
-    SuggestedUser, TrendingHashtag, UserProfile,
+    StoryGroup, SuggestedUser, TrendingHashtag, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -58,6 +58,9 @@ pub struct NebronNativeApp {
     voice_muted: bool,
     voice_deafened: bool,
     suggestions: Vec<SuggestedUser>,
+    story_groups: Vec<StoryGroup>,
+    active_story_group_idx: Option<usize>,
+    active_story_slide_idx: usize,
     home_tab: u8,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
@@ -182,6 +185,9 @@ impl NebronNativeApp {
             voice_muted: false,
             voice_deafened: false,
             suggestions: Vec::new(),
+            story_groups: Vec::new(),
+            active_story_group_idx: None,
+            active_story_slide_idx: 0,
             home_tab: 0,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
@@ -285,6 +291,7 @@ impl NebronNativeApp {
         self.worker.load_live_streams(self.api(), token.clone(), ctx.clone());
         self.worker.load_calls(self.api(), token.clone(), ctx.clone());
         self.worker.load_suggestions(self.api(), token.clone(), ctx.clone());
+        self.worker.load_stories(self.api(), token.clone(), ctx.clone());
         if let Some(uid) = self.session.as_ref().and_then(|s| s.user.as_ref()).map(|u| u.user_id.clone()) {
             if !uid.is_empty() && uid != "guest" {
                 self.worker.load_profile_posts(self.api(), token.clone(), uid, ctx.clone());
@@ -429,6 +436,9 @@ impl NebronNativeApp {
                 }
                 WorkerEvent::SuggestionsLoaded(items) => {
                     self.suggestions = items;
+                }
+                WorkerEvent::StoriesLoaded(groups) => {
+                    self.story_groups = groups;
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -758,6 +768,94 @@ impl NebronNativeApp {
                 });
                 ui.separator();
                 ui.add_space(6.0);
+
+                // Stories Strip (Your story + friends' avatar rings, click to open native viewer)
+                if !self.story_groups.is_empty() {
+                    let groups = self.story_groups.clone();
+                    egui::Frame::none()
+                        .fill(colors::CARD)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(Margin::symmetric(12.0, 10.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::horizontal()
+                                .id_salt("stories_strip_scroll")
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        for (idx, g) in groups.iter().enumerate() {
+                                            let ring_col = if g.has_unviewed {
+                                                colors::ROSE
+                                            } else {
+                                                colors::BORDER
+                                            };
+                                            let clicked = ui
+                                                .vertical(|ui| {
+                                                    ui.set_width(68.0);
+                                                    ui.vertical_centered(|ui| {
+                                                        let (outer, resp) = ui.allocate_exact_size(
+                                                            Vec2::splat(56.0),
+                                                            Sense::click(),
+                                                        );
+                                                        ui.painter().circle_stroke(
+                                                            outer.center(),
+                                                            27.0,
+                                                            Stroke::new(2.2_f32, ring_col),
+                                                        );
+                                                        if let Some(u) = g.avatar_url.as_deref() {
+                                                            if let Some(tex) = self.textures.get(u) {
+                                                                let img_rect =
+                                                                    egui::Rect::from_center_size(
+                                                                        outer.center(),
+                                                                        Vec2::splat(48.0),
+                                                                    );
+                                                                ui.painter().image(
+                                                                    tex.id(),
+                                                                    img_rect,
+                                                                    egui::Rect::from_min_max(
+                                                                        egui::pos2(0.0, 0.0),
+                                                                        egui::pos2(1.0, 1.0),
+                                                                    ),
+                                                                    Color32::WHITE,
+                                                                );
+                                                            } else {
+                                                                self.worker.request_image(
+                                                                    self.api(),
+                                                                    u.to_string(),
+                                                                    self.settings.cache_media_on_disk,
+                                                                    ctx.clone(),
+                                                                );
+                                                                ui.painter().circle_filled(
+                                                                    outer.center(),
+                                                                    23.0,
+                                                                    colors::SURFACE,
+                                                                );
+                                                            }
+                                                        }
+                                                        let lbl = g.label();
+                                                        let short: String =
+                                                            lbl.chars().take(12).collect();
+                                                        ui.label(
+                                                            RichText::new(short)
+                                                                .size(10.5)
+                                                                .color(colors::TEXT_SECONDARY),
+                                                        );
+                                                        resp.clicked()
+                                                    })
+                                                    .inner
+                                                })
+                                                .inner;
+                                            if clicked {
+                                                self.active_story_group_idx = Some(idx);
+                                                self.active_story_slide_idx = 0;
+                                            }
+                                            ui.add_space(6.0);
+                                        }
+                                    });
+                                });
+                        });
+                    ui.add_space(10.0);
+                }
 
                 // Native post composer card
                 egui::Frame::none()
@@ -2750,6 +2848,85 @@ impl eframe::App for NebronNativeApp {
                     }
                 });
             });
+
+        // Native Story Viewer Modal
+        if let Some(g_idx) = self.active_story_group_idx {
+            if let Some(group) = self.story_groups.get(g_idx).cloned() {
+                let slide_idx = self
+                    .active_story_slide_idx
+                    .min(group.stories.len().saturating_sub(1));
+                let slide = group.stories.get(slide_idx).cloned();
+                let base_url = self.settings.server_url.trim_end_matches('/').to_string();
+                egui::Window::new(format!("Story · {}", group.label()))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .fixed_size(Vec2::new(400.0, 500.0))
+                    .show(ctx, |ui| {
+                        if let Some(st) = slide {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} / {}  ·  {} views  ·  {}",
+                                        slide_idx + 1,
+                                        group.stories.len(),
+                                        st.viewer_count,
+                                        format_relative_time(st.created_at.as_deref())
+                                    ))
+                                    .size(11.0)
+                                    .color(colors::MUTED),
+                                );
+                            });
+                            ui.separator();
+                            if st.media_type == "video" {
+                                ui.add_space(120.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(RichText::new("Video Story").strong().size(16.0));
+                                    ui.add_space(8.0);
+                                    if ui
+                                        .add(egui::Button::new("▷ Play Video").fill(colors::INDIGO))
+                                        .clicked()
+                                    {
+                                        let target = if !st.media_url.is_empty() {
+                                            st.media_url.clone()
+                                        } else {
+                                            format!("{}/stories/{}", base_url, group.user_id)
+                                        };
+                                        let _ = open::that(target);
+                                    }
+                                });
+                            } else if !st.media_url.is_empty() {
+                                let u = st.media_url.clone();
+                                self.draw_post_image(ui, &u, 370.0, ctx);
+                            }
+                            if let Some(cap) = &st.caption {
+                                if !cap.trim().is_empty() {
+                                    ui.add_space(8.0);
+                                    ui.label(RichText::new(cap).size(13.0));
+                                }
+                            }
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("← Prev").clicked() && slide_idx > 0 {
+                                    self.active_story_slide_idx = slide_idx - 1;
+                                }
+                                if ui.button("Next →").clicked()
+                                    && slide_idx + 1 < group.stories.len()
+                                {
+                                    self.active_story_slide_idx = slide_idx + 1;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button("Close").clicked()
+                                        || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                                    {
+                                        self.active_story_group_idx = None;
+                                    }
+                                });
+                            });
+                        }
+                    });
+            }
+        }
 
         // Ctrl+K Quick Switcher Modal
         if self.quick_switcher_open {

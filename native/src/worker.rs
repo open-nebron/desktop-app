@@ -2,7 +2,7 @@ use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
     CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, SuggestedUser, TrendingHashtag, UserProfile,
+    ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser, TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -48,6 +48,7 @@ pub enum WorkerEvent {
         history: Vec<CallItem>,
     },
     SuggestionsLoaded(Vec<SuggestedUser>),
+    StoriesLoaded(Vec<StoryGroup>),
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -452,6 +453,16 @@ impl BackgroundWorker {
                     conversation_id,
                     message_id,
                 });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_stories(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok(groups) = api.fetch_stories(&token).await {
+                let _ = tx.send(WorkerEvent::StoriesLoaded(groups));
                 ctx.request_repaint();
             }
         });

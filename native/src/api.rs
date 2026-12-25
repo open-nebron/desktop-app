@@ -1,6 +1,6 @@
 use crate::models::{
     CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
-    ReelItem, SpaceItem, SpaceMember, SuggestedUser, TrendingHashtag, UserProfile,
+    ReelItem, SpaceItem, SpaceMember, StoryGroup, SuggestedUser, TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -577,6 +577,35 @@ impl NebronApi {
             return Err(format!("HTTP {}", res.status().as_u16()));
         }
         Ok(())
+    }
+
+    pub async fn fetch_stories(&self, token: &str) -> Result<Vec<StoryGroup>, String> {
+        let url = format!("{}/api/core/stories", self.base_url);
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let arr = val
+            .get("groups")
+            .or_else(|| val.get("data"))
+            .and_then(|v| v.as_array())
+            .or_else(|| val.as_array());
+        Ok(arr
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| serde_json::from_value::<StoryGroup>(item.clone()).ok())
+                    .filter(|g| !g.stories.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub async fn fetch_suggestions(&self, token: &str) -> Result<Vec<SuggestedUser>, String> {

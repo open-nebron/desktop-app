@@ -186,6 +186,56 @@ pub struct SuggestedUser {
     pub following: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StorySlide {
+    #[serde(alias = "_id", default)]
+    pub id: String,
+    #[serde(default)]
+    pub media_url: String,
+    #[serde(default)]
+    pub media_type: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub viewed_by_me: bool,
+    #[serde(default)]
+    pub viewer_count: u64,
+    #[serde(default)]
+    pub created_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryGroup {
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub is_mine: bool,
+    #[serde(default)]
+    pub has_unviewed: bool,
+    #[serde(default)]
+    pub stories: Vec<StorySlide>,
+}
+
+impl StoryGroup {
+    pub fn label(&self) -> String {
+        if self.is_mine {
+            return "Your story".to_string();
+        }
+        self.name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| self.username.clone())
+    }
+}
+
 impl SuggestedUser {
     pub fn label(&self) -> String {
         self.display_name

@@ -64,6 +64,8 @@ pub struct NebronNativeApp {
     story_groups: Vec<StoryGroup>,
     active_story_group_idx: Option<usize>,
     active_story_slide_idx: usize,
+    story_slide_started: Instant,
+    liked_story_ids: HashMap<String, bool>,
     home_tab: u8,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
@@ -194,6 +196,8 @@ impl NebronNativeApp {
             story_groups: Vec::new(),
             active_story_group_idx: None,
             active_story_slide_idx: 0,
+            story_slide_started: Instant::now(),
+            liked_story_ids: HashMap::new(),
             home_tab: 0,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
@@ -934,6 +938,7 @@ impl NebronNativeApp {
                                             if clicked {
                                                 self.active_story_group_idx = Some(idx);
                                                 self.active_story_slide_idx = 0;
+                                                self.story_slide_started = Instant::now();
                                             }
                                             ui.add_space(6.0);
                                         }
@@ -3033,81 +3038,356 @@ impl eframe::App for NebronNativeApp {
                 });
             });
 
-        // Native Story Viewer Modal
+        // Full-Screen 9:16 Native Story Viewer Overlay (Instagram / Nebron Web Style)
         if let Some(g_idx) = self.active_story_group_idx {
             if let Some(group) = self.story_groups.get(g_idx).cloned() {
-                let slide_idx = self
-                    .active_story_slide_idx
-                    .min(group.stories.len().saturating_sub(1));
+                let slide_count = group.stories.len().max(1);
+                let slide_idx = self.active_story_slide_idx.min(slide_count - 1);
                 let slide = group.stories.get(slide_idx).cloned();
                 let base_url = self.settings.server_url.trim_end_matches('/').to_string();
-                egui::Window::new(format!("Story · {}", group.label()))
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .fixed_size(Vec2::new(400.0, 500.0))
+                let slide_dur = 7.0_f32;
+                let elapsed = self.story_slide_started.elapsed().as_secs_f32();
+                let progress = (elapsed / slide_dur).clamp(0.0, 1.0);
+                ctx.request_repaint();
+
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.active_story_group_idx = None;
+                } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+                    if slide_idx + 1 < slide_count {
+                        self.active_story_slide_idx = slide_idx + 1;
+                        self.story_slide_started = Instant::now();
+                    } else if g_idx + 1 < self.story_groups.len() {
+                        self.active_story_group_idx = Some(g_idx + 1);
+                        self.active_story_slide_idx = 0;
+                        self.story_slide_started = Instant::now();
+                    } else {
+                        self.active_story_group_idx = None;
+                    }
+                } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+                    if slide_idx > 0 {
+                        self.active_story_slide_idx = slide_idx - 1;
+                        self.story_slide_started = Instant::now();
+                    } else if g_idx > 0 {
+                        self.active_story_group_idx = Some(g_idx - 1);
+                        self.active_story_slide_idx = 0;
+                        self.story_slide_started = Instant::now();
+                    }
+                }
+
+                // Dimmed full-screen backdrop
+                egui::Area::new(egui::Id::new("story_backdrop"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(0.0, 0.0))
                     .show(ctx, |ui| {
-                        if let Some(st) = slide {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} / {}  ·  {} views  ·  {}",
-                                        slide_idx + 1,
-                                        group.stories.len(),
-                                        st.viewer_count,
-                                        format_relative_time(st.created_at.as_deref())
-                                    ))
-                                    .size(11.0)
-                                    .color(colors::MUTED),
-                                );
-                            });
-                            ui.separator();
-                            if st.media_type == "video" {
-                                ui.add_space(120.0);
-                                ui.vertical_centered(|ui| {
-                                    ui.label(RichText::new("Video Story").strong().size(16.0));
-                                    ui.add_space(8.0);
-                                    if ui
-                                        .add(egui::Button::new("▷ Play Video").fill(colors::INDIGO))
-                                        .clicked()
-                                    {
-                                        let target = if !st.media_url.is_empty() {
-                                            st.media_url.clone()
-                                        } else {
-                                            format!("{}/stories/{}", base_url, group.user_id)
-                                        };
-                                        let _ = open::that(target);
-                                    }
-                                });
-                            } else if !st.media_url.is_empty() {
-                                let u = st.media_url.clone();
-                                self.draw_post_image(ui, &u, 370.0, ctx);
-                            }
-                            if let Some(cap) = &st.caption {
-                                if !cap.trim().is_empty() {
-                                    ui.add_space(8.0);
-                                    ui.label(RichText::new(cap).size(13.0));
-                                }
-                            }
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                if ui.button("← Prev").clicked() && slide_idx > 0 {
-                                    self.active_story_slide_idx = slide_idx - 1;
-                                }
-                                if ui.button("Next →").clicked()
-                                    && slide_idx + 1 < group.stories.len()
-                                {
-                                    self.active_story_slide_idx = slide_idx + 1;
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Close").clicked()
-                                        || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-                                    {
-                                        self.active_story_group_idx = None;
-                                    }
-                                });
-                            });
+                        let screen = ctx.screen_rect();
+                        let (bg_rect, bg_resp) =
+                            ui.allocate_exact_size(screen.size(), Sense::click());
+                        ui.painter()
+                            .rect_filled(bg_rect, Rounding::ZERO, Color32::from_black_alpha(225));
+                        if bg_resp.clicked() {
+                            self.active_story_group_idx = None;
                         }
+                    });
+
+                // Centered 9:16 Story Card
+                egui::Area::new(egui::Id::new("story_card_area"))
+                    .order(egui::Order::Tooltip)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            // Left prev chevron
+                            let can_prev = slide_idx > 0 || g_idx > 0;
+                            if ui
+                                .add_enabled(
+                                    can_prev,
+                                    egui::Button::new(RichText::new("<").size(18.0).strong())
+                                        .fill(colors::SURFACE)
+                                        .min_size(Vec2::splat(38.0))
+                                        .rounding(Rounding::same(19.0)),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                if slide_idx > 0 {
+                                    self.active_story_slide_idx = slide_idx - 1;
+                                } else if g_idx > 0 {
+                                    self.active_story_group_idx = Some(g_idx - 1);
+                                    self.active_story_slide_idx = 0;
+                                }
+                                self.story_slide_started = Instant::now();
+                            }
+
+                            ui.add_space(12.0);
+
+                            // Main 9:16 Story Container
+                            let card_w = 370.0_f32;
+                            let card_h = (ctx.screen_rect().height() - 60.0).clamp(480.0, 660.0);
+                            egui::Frame::none()
+                                .fill(Color32::from_rgb(12, 12, 16))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(26)))
+                                .rounding(Rounding::same(18.0))
+                                .inner_margin(Margin::same(14.0))
+                                .show(ui, |ui| {
+                                    ui.set_min_size(Vec2::new(card_w, card_h));
+                                    ui.set_max_size(Vec2::new(card_w, card_h));
+
+                                    // Segmented progress bars
+                                    ui.horizontal(|ui| {
+                                        let gap = 4.0_f32;
+                                        let seg_w = (card_w - gap * (slide_count as f32 - 1.0))
+                                            / slide_count as f32;
+                                        for i in 0..slide_count {
+                                            let (bar, _) = ui.allocate_exact_size(
+                                                Vec2::new(seg_w, 3.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                bar,
+                                                Rounding::same(2.0),
+                                                Color32::from_white_alpha(55),
+                                            );
+                                            let fill_frac = if i < slide_idx {
+                                                1.0
+                                            } else if i == slide_idx {
+                                                progress
+                                            } else {
+                                                0.0
+                                            };
+                                            if fill_frac > 0.0 {
+                                                let filled = egui::Rect::from_min_size(
+                                                    bar.min,
+                                                    Vec2::new(bar.width() * fill_frac, bar.height()),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    filled,
+                                                    Rounding::same(2.0),
+                                                    Color32::WHITE,
+                                                );
+                                            }
+                                            if i + 1 < slide_count {
+                                                ui.add_space(gap);
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(10.0);
+
+                                    // Header: Avatar + Name + Time + Views + Close X
+                                    if let Some(st) = slide.clone() {
+                                        ui.horizontal(|ui| {
+                                            let lbl = group.label();
+                                            self.draw_avatar(
+                                                ui,
+                                                group.avatar_url.as_deref(),
+                                                &lbl,
+                                                34.0,
+                                                ctx,
+                                            );
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(&lbl)
+                                                        .strong()
+                                                        .size(13.5)
+                                                        .color(Color32::WHITE),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} · {} views",
+                                                        format_relative_time(st.created_at.as_deref()),
+                                                        st.viewer_count
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(colors::MUTED),
+                                                );
+                                            });
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new(
+                                                                RichText::new("X")
+                                                                    .strong()
+                                                                    .color(Color32::WHITE),
+                                                            )
+                                                            .fill(Color32::from_white_alpha(20))
+                                                            .min_size(Vec2::splat(30.0))
+                                                            .rounding(Rounding::same(15.0)),
+                                                        )
+                                                        .on_hover_cursor(
+                                                            egui::CursorIcon::PointingHand,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.active_story_group_idx = None;
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(10.0);
+
+                                        // Media Canvas
+                                        let media_h = (card_h - 140.0).max(240.0);
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(card_w, media_h),
+                                            Layout::centered_and_justified(
+                                                egui::Direction::TopDown,
+                                            ),
+                                            |ui| {
+                                                if st.media_type == "video" {
+                                                    ui.vertical_centered(|ui| {
+                                                        ui.add_space(media_h * 0.30);
+                                                        ui.label(
+                                                            RichText::new("Video Story")
+                                                                .size(17.0)
+                                                                .strong()
+                                                                .color(Color32::WHITE),
+                                                        );
+                                                        ui.add_space(4.0);
+                                                        ui.label(
+                                                            RichText::new(
+                                                                "Opens in your default browser/player",
+                                                            )
+                                                            .size(11.5)
+                                                            .color(colors::MUTED),
+                                                        );
+                                                        ui.add_space(14.0);
+                                                        let play_btn = egui::Button::new(
+                                                            RichText::new("Play Video")
+                                                                .strong()
+                                                                .size(13.5)
+                                                                .color(Color32::BLACK),
+                                                        )
+                                                        .fill(Color32::WHITE)
+                                                        .min_size(Vec2::new(150.0, 38.0))
+                                                        .rounding(Rounding::same(999.0));
+                                                        if ui
+                                                            .add(play_btn)
+                                                            .on_hover_cursor(
+                                                                egui::CursorIcon::PointingHand,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            let target = if !st.media_url.is_empty()
+                                                            {
+                                                                st.media_url.clone()
+                                                            } else {
+                                                                format!(
+                                                                    "{}/stories/{}",
+                                                                    base_url, group.user_id
+                                                                )
+                                                            };
+                                                            let _ = open::that(target);
+                                                        }
+                                                    });
+                                                } else if !st.media_url.is_empty() {
+                                                    let u = st.media_url.clone();
+                                                    self.draw_post_image(ui, &u, card_w, ctx);
+                                                }
+                                            },
+                                        );
+
+                                        if let Some(cap) = &st.caption {
+                                            if !cap.trim().is_empty() {
+                                                ui.label(
+                                                    RichText::new(cap)
+                                                        .size(13.0)
+                                                        .color(Color32::WHITE),
+                                                );
+                                            }
+                                        }
+
+                                        // Bottom Action Bar: Like heart + Open on Web
+                                        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                                            ui.horizontal(|ui| {
+                                                let liked = self
+                                                    .liked_story_ids
+                                                    .get(&st.id)
+                                                    .copied()
+                                                    .unwrap_or(false);
+                                                let heart_btn = egui::Button::new(
+                                                    RichText::new(if liked {
+                                                        "♥  Liked"
+                                                    } else {
+                                                        "♡  Like"
+                                                    })
+                                                    .strong()
+                                                    .size(13.0)
+                                                    .color(if liked {
+                                                        colors::ROSE
+                                                    } else {
+                                                        Color32::WHITE
+                                                    }),
+                                                )
+                                                .fill(if liked {
+                                                    Color32::from_rgba_premultiplied(244, 63, 94, 42)
+                                                } else {
+                                                    Color32::from_white_alpha(20)
+                                                })
+                                                .rounding(Rounding::same(999.0));
+                                                if ui
+                                                    .add(heart_btn)
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .clicked()
+                                                {
+                                                    self.liked_story_ids
+                                                        .insert(st.id.clone(), !liked);
+                                                }
+
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Center),
+                                                    |ui| {
+                                                        if ui
+                                                            .add(
+                                                                egui::Button::new(
+                                                                    RichText::new("Open on Web")
+                                                                        .size(11.5)
+                                                                        .color(colors::TEXT_SECONDARY),
+                                                                )
+                                                                .fill(Color32::from_white_alpha(16))
+                                                                .rounding(Rounding::same(999.0)),
+                                                            )
+                                                            .on_hover_cursor(
+                                                                egui::CursorIcon::PointingHand,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            let _ = open::that(format!(
+                                                                "{}/stories/{}",
+                                                                base_url, group.user_id
+                                                            ));
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    }
+                                });
+
+                            ui.add_space(12.0);
+
+                            // Right next chevron
+                            let can_next = slide_idx + 1 < slide_count
+                                || g_idx + 1 < self.story_groups.len();
+                            if ui
+                                .add_enabled(
+                                    can_next,
+                                    egui::Button::new(RichText::new(">").size(18.0).strong())
+                                        .fill(colors::SURFACE)
+                                        .min_size(Vec2::splat(38.0))
+                                        .rounding(Rounding::same(19.0)),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                if slide_idx + 1 < slide_count {
+                                    self.active_story_slide_idx = slide_idx + 1;
+                                } else if g_idx + 1 < self.story_groups.len() {
+                                    self.active_story_group_idx = Some(g_idx + 1);
+                                    self.active_story_slide_idx = 0;
+                                }
+                                self.story_slide_started = Instant::now();
+                            }
+                        });
                     });
             }
         }

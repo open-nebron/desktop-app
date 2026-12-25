@@ -346,10 +346,28 @@ pub struct SpaceItem {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(alias = "icon", default)]
+    #[serde(alias = "icon", alias = "iconKey", default)]
     pub icon_url: Option<String>,
     #[serde(default)]
     pub member_count: u64,
+}
+
+impl SpaceItem {
+    pub fn resolved_icon_url(&self) -> Option<String> {
+        let raw = self.icon_url.as_deref()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            return Some(raw.to_string());
+        }
+        let cleaned = raw.trim_start_matches('/');
+        if cleaned.starts_with("nebron-media/") {
+            Some(format!("https://s3.nebron.live/{}", cleaned))
+        } else {
+            Some(format!("https://s3.nebron.live/nebron-media/{}", cleaned))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

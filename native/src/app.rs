@@ -675,13 +675,15 @@ impl NebronNativeApp {
         if let Some(tex) = self.textures.get(url) {
             let sz = tex.size_vec2();
             if sz.x > 0.0 && sz.y > 0.0 {
-                let scale = (max_w / sz.x).min(380.0 / sz.y).min(1.0);
+                let scale = (max_w / sz.x).min(460.0 / sz.y).min(1.5);
                 let draw_size = sz * scale;
                 ui.add_space(8.0);
-                let img = egui::Image::from_texture(tex)
-                    .fit_to_exact_size(draw_size)
-                    .rounding(Rounding::same(10.0));
-                ui.add(img);
+                ui.vertical_centered(|ui| {
+                    let img = egui::Image::from_texture(tex)
+                        .fit_to_exact_size(draw_size)
+                        .rounding(Rounding::same(10.0));
+                    ui.add(img);
+                });
             }
             return;
         }
@@ -714,22 +716,40 @@ impl NebronNativeApp {
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.set_width(feed_w);
-                    // Feed tabs (For you / Following / Following tags)
+                    // Feed tabs (For you / Following / Following tags) with web-style underline
                     ui.horizontal(|ui| {
-                    for (idx, label) in [(0u8, "For you"), (1, "Following"), (2, "Following tags")] {
-                        let active = self.home_tab == idx;
-                        let resp = ui.selectable_label(
-                            active,
-                            RichText::new(label)
-                                .size(13.5)
-                                .strong()
-                                .color(if active { colors::TEXT } else { colors::MUTED }),
-                        );
-                        if resp.clicked() {
-                            self.home_tab = idx;
+                        for (idx, label) in [(0u8, "For you"), (1, "Following"), (2, "Following tags")] {
+                            let active = self.home_tab == idx;
+                            let resp = ui
+                                .vertical(|ui| {
+                                    let lbl = ui.add(
+                                        egui::Label::new(
+                                            RichText::new(label)
+                                                .size(13.5)
+                                                .strong()
+                                                .color(if active { colors::TEXT } else { colors::MUTED }),
+                                        )
+                                        .sense(Sense::click()),
+                                    );
+                                    if active {
+                                        let r = lbl.rect;
+                                        ui.painter().line_segment(
+                                            [
+                                                egui::pos2(r.left(), r.bottom() + 4.0),
+                                                egui::pos2(r.right(), r.bottom() + 4.0),
+                                            ],
+                                            Stroke::new(2.0_f32, Color32::WHITE),
+                                        );
+                                    }
+                                    lbl
+                                })
+                                .inner;
+                            if resp.clicked() {
+                                self.home_tab = idx;
+                            }
+                            ui.add_space(12.0);
                         }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("Refresh").clicked() {
                             self.trigger_sync(ctx);
                         }
@@ -2566,8 +2586,8 @@ impl eframe::App for NebronNativeApp {
                     for s in rail_spaces.iter().take(12) {
                         let active = self.route == Route::Spaces
                             && self.selected_space_id.as_deref() == Some(s.id.as_str());
-                        let clicked = if let Some(icon_url) = s.icon_url.as_deref().filter(|u| !u.is_empty()) {
-                            if let Some(tex) = self.textures.get(icon_url) {
+                        let clicked = if let Some(icon_url) = s.resolved_icon_url() {
+                            if let Some(tex) = self.textures.get(&icon_url) {
                                 let img = egui::Image::from_texture(tex)
                                     .fit_to_exact_size(Vec2::splat(38.0))
                                     .rounding(Rounding::same(if active { 12.0 } else { 19.0 }));
@@ -2575,7 +2595,7 @@ impl eframe::App for NebronNativeApp {
                             } else {
                                 self.worker.request_image(
                                     self.api(),
-                                    icon_url.to_string(),
+                                    icon_url,
                                     self.settings.cache_media_on_disk,
                                     ctx.clone(),
                                 );

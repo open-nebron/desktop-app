@@ -48,6 +48,9 @@ pub struct NebronNativeApp {
     saved_loading: bool,
     profile_posts: Vec<PostItem>,
     profile_loading: bool,
+    viewed_profile: Option<UserProfile>,
+    viewed_profile_posts: Vec<PostItem>,
+    viewed_profile_loading: bool,
     reels: Vec<ReelItem>,
     reels_loading: bool,
     live_streams: Vec<LiveStreamItem>,
@@ -175,6 +178,9 @@ impl NebronNativeApp {
             saved_loading: true,
             profile_posts: Vec::new(),
             profile_loading: true,
+            viewed_profile: None,
+            viewed_profile_posts: Vec::new(),
+            viewed_profile_loading: false,
             reels: Vec::new(),
             reels_loading: true,
             live_streams: Vec::new(),
@@ -440,6 +446,11 @@ impl NebronNativeApp {
                 WorkerEvent::StoriesLoaded(groups) => {
                     self.story_groups = groups;
                 }
+                WorkerEvent::ViewedProfileLoaded { user, posts } => {
+                    self.viewed_profile = Some(user);
+                    self.viewed_profile_posts = posts;
+                    self.viewed_profile_loading = false;
+                }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
                         self.selected_conv_id = items.first().map(|c| c.id.clone());
@@ -679,6 +690,35 @@ impl NebronNativeApp {
                         });
                 });
             });
+    }
+
+    fn open_user_profile(
+        &mut self,
+        username: String,
+        user_id: String,
+        display_name: Option<String>,
+        avatar_url: Option<String>,
+        ctx: &egui::Context,
+    ) {
+        self.route = Route::Profile;
+        self.viewed_profile = Some(UserProfile {
+            user_id: user_id.clone(),
+            username: username.clone(),
+            display_name,
+            avatar_url,
+            ..Default::default()
+        });
+        self.viewed_profile_posts.clear();
+        self.viewed_profile_loading = true;
+        if let Some(tok) = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty())
+        {
+            self.worker
+                .load_user_profile(self.api(), tok, username, user_id, ctx.clone());
+        }
     }
 
     fn draw_post_image(&mut self, ui: &mut egui::Ui, url: &str, max_w: f32, ctx: &egui::Context) {
@@ -952,13 +992,45 @@ impl NebronNativeApp {
                                 self.draw_avatar(ui, post.avatar_url(), &author, 36.0, ctx);
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&author).strong().size(13.5));
+                                        let author_resp = ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&author).strong().size(13.5),
+                                            )
+                                            .sense(Sense::click()),
+                                        );
                                         let handle = post.display_handle();
-                                        if !handle.is_empty() {
-                                            ui.label(
-                                                RichText::new(handle)
-                                                    .size(11.5)
-                                                    .color(colors::MUTED),
+                                        let handle_clicked = if !handle.is_empty() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&handle)
+                                                        .size(11.5)
+                                                        .color(colors::MUTED),
+                                                )
+                                                .sense(Sense::click()),
+                                            )
+                                            .clicked()
+                                        } else {
+                                            false
+                                        };
+                                        if author_resp.clicked() || handle_clicked {
+                                            let uname = post
+                                                .author
+                                                .as_ref()
+                                                .map(|a| a.username.clone())
+                                                .or_else(|| post.author_username.clone())
+                                                .unwrap_or_default();
+                                            let uid = post
+                                                .author
+                                                .as_ref()
+                                                .map(|a| a.id.clone())
+                                                .unwrap_or_default();
+                                            let av = post.avatar_url().map(|s| s.to_string());
+                                            self.open_user_profile(
+                                                uname,
+                                                uid,
+                                                Some(author.clone()),
+                                                av,
+                                                ctx,
                                             );
                                         }
                                         let rel = format_relative_time(post.created_at.as_deref());
@@ -1099,16 +1171,39 @@ impl NebronNativeApp {
                                             32.0,
                                             ctx,
                                         );
-                                        ui.vertical(|ui| {
-                                            ui.label(RichText::new(&lbl).strong().size(12.0));
-                                            if !s.username.is_empty() {
-                                                ui.label(
-                                                    RichText::new(format!("@{}", s.username))
-                                                        .size(10.5)
-                                                        .color(colors::MUTED),
+                                        let name_clicked = ui
+                                            .vertical(|ui| {
+                                                let n = ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&lbl).strong().size(12.0),
+                                                    )
+                                                    .sense(Sense::click()),
                                                 );
-                                            }
-                                        });
+                                                let u = if !s.username.is_empty() {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!("@{}", s.username))
+                                                                .size(10.5)
+                                                                .color(colors::MUTED),
+                                                        )
+                                                        .sense(Sense::click()),
+                                                    )
+                                                    .clicked()
+                                                } else {
+                                                    false
+                                                };
+                                                n.clicked() || u
+                                            })
+                                            .inner;
+                                        if name_clicked {
+                                            self.open_user_profile(
+                                                s.username.clone(),
+                                                s.user_id.clone(),
+                                                Some(lbl),
+                                                s.avatar_url.clone(),
+                                                ctx,
+                                            );
+                                        }
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
@@ -2240,10 +2335,25 @@ impl NebronNativeApp {
     }
 
     fn draw_profile(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let Some(user) = self.session.as_ref().and_then(|s| s.user.clone()) else {
+        let is_viewing_other = self.viewed_profile.is_some();
+        let user_opt = self
+            .viewed_profile
+            .clone()
+            .or_else(|| self.session.as_ref().and_then(|s| s.user.clone()));
+        let Some(user) = user_opt else {
             ui.label(RichText::new("Not signed in.").color(colors::MUTED));
             return;
         };
+
+        if is_viewing_other {
+            if ui.small_button("← Back to my profile").clicked() {
+                self.viewed_profile = None;
+                self.viewed_profile_posts.clear();
+                self.viewed_profile_loading = false;
+            }
+            ui.add_space(6.0);
+        }
+
         let plan = user.premium_plan.as_deref().unwrap_or("free").to_lowercase();
         let (border_col, emblem) = match plan.as_str() {
             "crystel" => (Color32::from_rgb(168, 85, 247), "◆"),
@@ -2286,15 +2396,31 @@ impl NebronNativeApp {
             });
 
         ui.add_space(12.0);
-        ui.label(RichText::new("YOUR POSTS").size(10.5).strong().color(colors::MUTED));
+        ui.label(
+            RichText::new(if is_viewing_other { "POSTS" } else { "YOUR POSTS" })
+                .size(10.5)
+                .strong()
+                .color(colors::MUTED),
+        );
         ui.add_space(6.0);
-        if self.profile_loading && self.profile_posts.is_empty() {
+        let (loading, posts) = if is_viewing_other {
+            (self.viewed_profile_loading, self.viewed_profile_posts.clone())
+        } else {
+            (self.profile_loading, self.profile_posts.clone())
+        };
+        if loading && posts.is_empty() {
             draw_feed_skeleton(ui, 2);
             return;
         }
-        let posts = self.profile_posts.clone();
         if posts.is_empty() {
-            ui.label(RichText::new("You haven't posted yet.").color(colors::MUTED));
+            ui.label(
+                RichText::new(if is_viewing_other {
+                    "No posts yet."
+                } else {
+                    "You haven't posted yet."
+                })
+                .color(colors::MUTED),
+            );
             return;
         }
         for p in &posts {

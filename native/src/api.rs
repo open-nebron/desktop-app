@@ -778,6 +778,27 @@ impl NebronApi {
             .unwrap_or_default())
     }
 
+    pub async fn fetch_user_by_username(
+        &self,
+        token: &str,
+        username: &str,
+    ) -> Result<UserProfile, String> {
+        let url = format!("{}/api/core/users/by-username/{}", self.base_url, username.trim_start_matches('@'));
+        let res = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let inner = val.get("user").cloned().unwrap_or(val);
+        serde_json::from_value(inner).map_err(|e| e.to_string())
+    }
+
     pub async fn fetch_user_posts(&self, token: &str, user_id: &str) -> Result<Vec<PostItem>, String> {
         let url = format!("{}/api/core/users/{}/posts?limit=20", self.base_url, user_id);
         let res = self

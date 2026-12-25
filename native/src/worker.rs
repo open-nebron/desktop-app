@@ -49,6 +49,10 @@ pub enum WorkerEvent {
     },
     SuggestionsLoaded(Vec<SuggestedUser>),
     StoriesLoaded(Vec<StoryGroup>),
+    ViewedProfileLoaded {
+        user: UserProfile,
+        posts: Vec<PostItem>,
+    },
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -455,6 +459,41 @@ impl BackgroundWorker {
                 });
                 ctx.request_repaint();
             }
+        });
+    }
+
+    pub fn load_user_profile(
+        &self,
+        api: NebronApi,
+        token: String,
+        username: String,
+        fallback_user_id: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let user_opt = if !username.is_empty() {
+                api.fetch_user_by_username(&token, &username).await.ok()
+            } else {
+                None
+            };
+            let uid = user_opt
+                .as_ref()
+                .map(|u| u.user_id.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_user_id);
+            let posts = if !uid.is_empty() {
+                api.fetch_user_posts(&token, &uid).await.unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let user = user_opt.unwrap_or(UserProfile {
+                user_id: uid,
+                username,
+                ..Default::default()
+            });
+            let _ = tx.send(WorkerEvent::ViewedProfileLoaded { user, posts });
+            ctx.request_repaint();
         });
     }
 

@@ -1,6 +1,6 @@
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem, ReelItem,
-    SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
+    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
+    ReelItem, SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -838,6 +838,101 @@ impl NebronApi {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    pub async fn fetch_calls(&self, token: &str) -> Result<(Vec<CallItem>, Vec<CallItem>), String> {
+        let active_url = format!("{}/api/voice/calls/active", self.base_url);
+        let history_url = format!("{}/api/voice/calls?limit=25", self.base_url);
+        let (a_res, h_res) = tokio::join!(
+            self.client.get(&active_url).bearer_auth(token).send(),
+            self.client.get(&history_url).bearer_auth(token).send(),
+        );
+
+        let parse_calls = |val: Value| -> Vec<CallItem> {
+            let arr = val
+                .get("calls")
+                .or_else(|| val.get("data"))
+                .and_then(|v| v.as_array())
+                .or_else(|| val.as_array());
+            arr.map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item
+                            .get("id")
+                            .or_else(|| item.get("_id"))
+                            .or_else(|| item.get("callId"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if id.is_empty() {
+                            return None;
+                        }
+                        Some(CallItem {
+                            id,
+                            mode: item
+                                .get("mode")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("audio")
+                                .to_string(),
+                            status: item
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("ended")
+                                .to_string(),
+                            is_group: item
+                                .get("isGroup")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            peer_name: item
+                                .pointer("/caller/displayName")
+                                .or_else(|| item.pointer("/caller/username"))
+                                .or_else(|| item.get("title"))
+                                .or_else(|| item.get("name"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            created_at: item
+                                .get("createdAt")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            duration_seconds: item.get("durationSeconds").and_then(|v| v.as_u64()),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
+
+        let active = match a_res {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().map(parse_calls).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let history = match h_res {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().map(parse_calls).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        Ok((active, history))
+    }
+
+    pub async fn call_action(
+        &self,
+        token: &str,
+        call_id: &str,
+        action: &str,
+    ) -> Result<(), String> {
+        let url = format!("{}/api/voice/calls/{}/{}", self.base_url, call_id, action);
+        let res = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !res.status().is_success() && res.status().as_u16() != 204 {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        Ok(())
     }
 
     pub async fn download_image_bytes(&self, url: &str) -> Result<Vec<u8>, String> {

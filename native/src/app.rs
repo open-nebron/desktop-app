@@ -2,8 +2,9 @@ use crate::api::{create_browser_pkce_auth, extract_code_from_input, NebronApi, P
 use crate::cache::{clear_session, load_session, load_settings, save_session, save_settings, LocalCache};
 use crate::ipc::start_ipc_listener;
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, NativeSettings,
-    PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession, TrendingHashtag, UserProfile,
+    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem,
+    NativeSettings, PostItem, ReelItem, Route, SpaceItem, SpaceMember, StoredSession,
+    TrendingHashtag, UserProfile,
 };
 use crate::theme::{apply_nebron_theme, colors};
 use crate::widgets::{draw_feed_skeleton, draw_list_skeleton};
@@ -51,6 +52,11 @@ pub struct NebronNativeApp {
     reels_loading: bool,
     live_streams: Vec<LiveStreamItem>,
     live_loading: bool,
+    active_calls: Vec<CallItem>,
+    call_history: Vec<CallItem>,
+    calls_loading: bool,
+    voice_muted: bool,
+    voice_deafened: bool,
     last_space_poll: Instant,
     conversations: Vec<ConversationItem>,
     conversations_loading: bool,
@@ -153,6 +159,11 @@ impl NebronNativeApp {
             reels_loading: true,
             live_streams: Vec::new(),
             live_loading: true,
+            active_calls: Vec::new(),
+            call_history: Vec::new(),
+            calls_loading: true,
+            voice_muted: false,
+            voice_deafened: false,
             last_space_poll: Instant::now(),
             conversations: cached_convs,
             conversations_loading,
@@ -221,6 +232,7 @@ impl NebronNativeApp {
         self.worker.load_saved(self.api(), token.clone(), ctx.clone());
         self.worker.load_reels(self.api(), token.clone(), ctx.clone());
         self.worker.load_live_streams(self.api(), token.clone(), ctx.clone());
+        self.worker.load_calls(self.api(), token.clone(), ctx.clone());
         if let Some(uid) = self.session.as_ref().and_then(|s| s.user.as_ref()).map(|u| u.user_id.clone()) {
             if !uid.is_empty() && uid != "guest" {
                 self.worker.load_profile_posts(self.api(), token.clone(), uid, ctx.clone());
@@ -344,6 +356,11 @@ impl NebronNativeApp {
                 WorkerEvent::LiveStreamsLoaded(items) => {
                     self.live_streams = items;
                     self.live_loading = false;
+                }
+                WorkerEvent::CallsLoaded { active, history } => {
+                    self.active_calls = active;
+                    self.call_history = history;
+                    self.calls_loading = false;
                 }
                 WorkerEvent::ConversationsLoaded(items) => {
                     if self.selected_conv_id.is_none() {
@@ -2048,6 +2065,170 @@ impl NebronNativeApp {
         }
     }
 
+    fn draw_calls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let token_opt = self
+            .session
+            .as_ref()
+            .map(|s| s.access_token.clone())
+            .filter(|t| !t.is_empty());
+        let base_url = self.settings.server_url.trim_end_matches('/').to_string();
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Calls").size(20.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("↻ Refresh").clicked() {
+                    if let Some(tok) = &token_opt {
+                        self.worker.load_calls(self.api(), tok.clone(), ctx.clone());
+                    }
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        // Quick native audio state toggles
+        egui::Frame::none()
+            .fill(colors::CARD)
+            .stroke(Stroke::new(1.0_f32, colors::BORDER))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(Margin::same(12.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Voice Controls").strong().size(13.0));
+                    let mute_label = if self.voice_muted { "🔇 Unmute" } else { "🎙 Mute" };
+                    if ui
+                        .button(RichText::new(mute_label).color(if self.voice_muted {
+                            colors::DANGER
+                        } else {
+                            colors::EMERALD
+                        }))
+                        .clicked()
+                    {
+                        self.voice_muted = !self.voice_muted;
+                    }
+                    let deaf_label = if self.voice_deafened {
+                        "🔕 Undeafen"
+                    } else {
+                        "🔊 Deafen"
+                    };
+                    if ui
+                        .button(RichText::new(deaf_label).color(if self.voice_deafened {
+                            colors::DANGER
+                        } else {
+                            colors::TEXT_SECONDARY
+                        }))
+                        .clicked()
+                    {
+                        self.voice_deafened = !self.voice_deafened;
+                        if self.voice_deafened {
+                            self.voice_muted = true;
+                        }
+                    }
+                });
+            });
+        ui.add_space(10.0);
+
+        if self.calls_loading && self.active_calls.is_empty() && self.call_history.is_empty() {
+            draw_list_skeleton(ui, 5);
+            return;
+        }
+
+        if !self.active_calls.is_empty() {
+            ui.label(RichText::new("ACTIVE CALLS").size(10.5).strong().color(colors::EMERALD));
+            ui.add_space(4.0);
+            let active = self.active_calls.clone();
+            for c in &active {
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_premultiplied(16, 185, 129, 22))
+                    .stroke(Stroke::new(1.0_f32, colors::EMERALD))
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let label = c
+                                .peer_name
+                                .clone()
+                                .unwrap_or_else(|| "Active Call".to_string());
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(label).strong().size(13.5));
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        if c.is_group { "Group" } else { "Direct" },
+                                        c.mode
+                                    ))
+                                    .size(11.0)
+                                    .color(colors::EMERALD),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button("End").clicked() {
+                                    if let Some(tok) = &token_opt {
+                                        self.worker.call_action(
+                                            self.api(),
+                                            tok.clone(),
+                                            c.id.clone(),
+                                            "leave".to_string(),
+                                            ctx.clone(),
+                                        );
+                                    }
+                                }
+                                if ui
+                                    .add(egui::Button::new("Join").fill(colors::EMERALD))
+                                    .clicked()
+                                {
+                                    let _ = open::that(format!("{}/calls", base_url));
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(6.0);
+            }
+            ui.add_space(8.0);
+        }
+
+        ui.label(RichText::new("RECENT CALLS").size(10.5).strong().color(colors::MUTED));
+        ui.add_space(4.0);
+        if self.call_history.is_empty() {
+            ui.label(RichText::new("No recent calls.").color(colors::MUTED));
+            return;
+        }
+        let hist = self.call_history.clone();
+        for c in &hist {
+            egui::Frame::none()
+                .fill(colors::CARD)
+                .stroke(Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
+                .rounding(Rounding::same(10.0))
+                .inner_margin(Margin::same(10.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let label = c
+                            .peer_name
+                            .clone()
+                            .unwrap_or_else(|| format!("Call {}", &c.id[..c.id.len().min(6)]));
+                        ui.label(RichText::new(label).strong().size(13.0));
+                        ui.label(
+                            RichText::new(format!("{} · {}", c.mode, c.status))
+                                .size(11.0)
+                                .color(colors::MUTED),
+                        );
+                        if let Some(dur) = c.duration_seconds {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!("{}s", dur))
+                                        .size(11.0)
+                                        .color(colors::DIM),
+                                );
+                            });
+                        }
+                    });
+                });
+            ui.add_space(5.0);
+        }
+    }
+
     fn draw_phase_placeholder(&mut self, ui: &mut egui::Ui, title: &str, phase: &str) {
         ui.label(RichText::new(title).size(20.0).strong());
         ui.add_space(8.0);
@@ -2251,7 +2432,7 @@ impl eframe::App for NebronNativeApp {
                         Route::Saved => self.draw_saved(ui, ctx),
                         Route::Explore => self.draw_explore(ui, ctx),
                         Route::Mentions => self.draw_mentions(ui, ctx),
-                        Route::Calls => self.draw_phase_placeholder(ui, "Calls", "Phase 6 (Voice & Video)"),
+                        Route::Calls => self.draw_calls(ui, ctx),
                         Route::Profile => self.draw_profile(ui, ctx),
                     }
                 });

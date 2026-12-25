@@ -1,8 +1,8 @@
 use crate::api::NebronApi;
 use crate::cache::{media_disk_path, LocalCache};
 use crate::models::{
-    ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem, ReelItem,
-    SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
+    CallItem, ChannelItem, ChatMessage, ConversationItem, LiveStreamItem, MentionItem, PostItem,
+    ReelItem, SpaceItem, SpaceMember, TrendingHashtag, UserProfile,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -39,6 +39,10 @@ pub enum WorkerEvent {
     ProfilePostsLoaded(Vec<PostItem>),
     ReelsLoaded(Vec<ReelItem>),
     LiveStreamsLoaded(Vec<LiveStreamItem>),
+    CallsLoaded {
+        active: Vec<CallItem>,
+        history: Vec<CallItem>,
+    },
     ConversationsLoaded(Vec<ConversationItem>),
     MessagesLoaded {
         conversation_id: String,
@@ -297,6 +301,34 @@ impl BackgroundWorker {
         self.rt.spawn(async move {
             if let Ok(items) = api.fetch_live_streams(&token).await {
                 let _ = tx.send(WorkerEvent::LiveStreamsLoaded(items));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn load_calls(&self, api: NebronApi, token: String, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            if let Ok((active, history)) = api.fetch_calls(&token).await {
+                let _ = tx.send(WorkerEvent::CallsLoaded { active, history });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn call_action(
+        &self,
+        api: NebronApi,
+        token: String,
+        call_id: String,
+        action: String,
+        ctx: egui::Context,
+    ) {
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let _ = api.call_action(&token, &call_id, &action).await;
+            if let Ok((active, history)) = api.fetch_calls(&token).await {
+                let _ = tx.send(WorkerEvent::CallsLoaded { active, history });
                 ctx.request_repaint();
             }
         });

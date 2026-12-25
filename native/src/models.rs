@@ -199,6 +199,25 @@ pub struct LiveStreamItem {
     pub viewer_count: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CallItem {
+    #[serde(alias = "_id", alias = "callId", default)]
+    pub id: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub is_group: bool,
+    #[serde(default)]
+    pub peer_name: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub duration_seconds: Option<u64>,
+}
+
 impl PostItem {
     pub fn display_author(&self) -> String {
         if let Some(a) = &self.author {

@@ -546,9 +546,8 @@ async fn fetch_platform_update(app: AppHandle) -> Result<serde_json::Value, Stri
     if !res.status().is_success() {
         return Err(format!("HTTP {}", res.status()));
     }
-    res.json::<serde_json::Value>()
-        .await
-        .map_err(|e| e.to_string())
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    serde_json::from_str::<serde_json::Value>(&body).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -4,6 +4,20 @@ Lightweight native desktop app for **Nebron** built with **Rust + Tauri v2 + Typ
 
 Connects directly to `https://app.nebron.live` (or a self-hosted server URL) with an injected native bridge (`window.__NEBRON_DESKTOP__`) so **100% of Nebron web features and UI** stay in sync automatically — Feed, Reels, Live, Stories, Spaces, Open Community, DMs, Group Chats, E2EE, Voice Channels, Calls, Crystel Lite / Crystel, Zenuxs Wallet, Bots, and Settings.
 
+## Downloads (All Platforms)
+
+| Platform | Version | Downloads |
+| :--- | :--- | :--- |
+| **Web App** | Always Latest | [Launch Web App (`app.nebron.live`)](https://app.nebron.live) · [Sign In](https://app.nebron.live/login) · [Register](https://app.nebron.live/register) |
+| **Android** | `v1.0.0` | [APK (158 MB, Android 8+)](https://drive.zenuxs.in/s/3kiUNwBm7b46NoQ/download) |
+| **Windows** | `v1.1.2` | [Setup `.exe` (2.4 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.2/Nebron_1.1.2_x64-setup.exe) · [Installer `.msi` (3.4 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.2/Nebron_1.1.2_x64_en-US.msi) |
+| **Linux** | `v1.1.2` | [Debian/Ubuntu `.deb` (4.2 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.2/Nebron_1.1.2_amd64.deb) · [`.AppImage` (79 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.2/Nebron_1.1.2_amd64.AppImage) · [Fedora/RHEL `.rpm` (4.2 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.2/Nebron-1.1.2-1.x86_64.rpm) |
+| **macOS** | `v1.1.0` | [Universal `.dmg` (7.0 MB, Apple Silicon + Intel)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.0/Nebron_1.1.0_universal.dmg) |
+
+- **All Desktop Releases:** https://github.com/open-nebron/desktop-app/releases
+- **Landing Page Downloads:** https://nebron.live/downloads
+- **Zenuxs Hub:** https://account.zenuxs.in/apps
+
 ## Desktop Features Built in Rust
 - **System tray** with `Open Nebron`, `Toggle Mute`, `Toggle Deafen`, `Quick Switcher (Ctrl+K)`, `Desktop Settings`, `Check for Updates`, and `Quit`.
 - **Close-to-tray & active VC protection** — accidentally closing the window keeps your voice call alive in the tray.

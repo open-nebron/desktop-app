@@ -101,16 +101,26 @@ fn refresh_tray_presentation(app: &AppHandle) {
     }
 }
 
+fn normalized_os() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "macos",
+        _ => "linux",
+    }
+}
+
 fn inject_bridge(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
     let version = app.package_info().version.to_string();
+    let os = normalized_os();
+    let arch = std::env::consts::ARCH;
     let css_json =
         serde_json::to_string(include_str!("desktop.css")).unwrap_or_else(|_| "\"\"".to_string());
     let preamble = format!(
-        "window.__NEBRON_DESKTOP_VERSION__ = {:?};\nwindow.__NEBRON_DESKTOP_CSS__ = {};\n",
-        version, css_json
+        "window.__NEBRON_DESKTOP_VERSION__ = {:?};\nwindow.__NEBRON_DESKTOP_OS__ = {:?};\nwindow.__NEBRON_DESKTOP_ARCH__ = {:?};\nwindow.__NEBRON_DESKTOP_CSS__ = {};\n",
+        version, os, arch, css_json
     );
     let _ = win.eval(&format!("{}{}", preamble, include_str!("bridge.js")));
 }
@@ -470,6 +480,41 @@ async fn install_update(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn fetch_platform_update(app: AppHandle) -> Result<serde_json::Value, String> {
+    let version = app.package_info().version.to_string();
+    let os = normalized_os();
+    let url = format!(
+        "https://admin-api.nebron.live/public/app-update?platform={}&version={}",
+        os,
+        url::form_urlencoded::byte_serialize(version.as_bytes()).collect::<String>()
+    );
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status()));
+    }
+    res.json::<serde_json::Value>()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    if let Some(state) = app.try_state::<AppRuntimeState>() {
+        state.quitting.store(true, Ordering::Relaxed);
+    }
+    app.exit(0);
+}
+
+#[tauri::command]
 async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     match updater.check().await.map_err(|e| e.to_string())? {
@@ -554,20 +599,60 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "check_updates" => {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Ok(updater) = handle.updater() {
-                        if let Ok(Some(update)) = updater.check().await {
+                    focus_main_window(&handle);
+                    match fetch_platform_update(handle.clone()).await {
+                        Ok(data) => {
+                            let status = data
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("up_to_date");
+                            let latest = data
+                                .get("latestVersion")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if status == "force" || status == "optional" {
+                                let json = serde_json::to_string(&data).unwrap_or_default();
+                                dispatch_to_web(&handle, "show_update_modal", Some(&json));
+                                let _ = handle
+                                    .notification()
+                                    .builder()
+                                    .title(if status == "force" {
+                                        "Required Nebron update"
+                                    } else {
+                                        "Nebron update available"
+                                    })
+                                    .body(format!("Version {} is ready for {}.", latest, normalized_os()))
+                                    .show();
+                            } else {
+                                let _ = handle
+                                    .notification()
+                                    .builder()
+                                    .title("Nebron is up to date")
+                                    .body(format!(
+                                        "Running v{} on {}.",
+                                        handle.package_info().version,
+                                        normalized_os()
+                                    ))
+                                    .show();
+                            }
+                        }
+                        Err(_) => {
+                            if let Ok(updater) = handle.updater() {
+                                if let Ok(Some(update)) = updater.check().await {
+                                    let _ = handle
+                                        .notification()
+                                        .builder()
+                                        .title("Nebron update available")
+                                        .body(format!("Version {} is ready to install.", update.version))
+                                        .show();
+                                    return;
+                                }
+                            }
                             let _ = handle
                                 .notification()
                                 .builder()
-                                .title("Nebron update available")
-                                .body(format!("Version {} is ready to install.", update.version))
-                                .show();
-                        } else {
-                            let _ = handle
-                                .notification()
-                                .builder()
-                                .title("Nebron is up to date")
-                                .body(format!("Running v{}.", handle.package_info().version))
+                                .title("Update check failed")
+                                .body("Could not reach Nebron update server. Try again shortly.")
                                 .show();
                         }
                     }
@@ -735,7 +820,9 @@ pub fn run() {
             open_external_url,
             open_desktop_settings,
             check_for_updates,
+            fetch_platform_update,
             install_update,
+            quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nebron desktop application");

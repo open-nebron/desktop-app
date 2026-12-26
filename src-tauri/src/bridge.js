@@ -239,6 +239,7 @@
       '  <span class="ntb-vc-pill" id="ntb-vc-pill"><span class="ntb-vc-dot"></span>In Voice</span>' +
       '</div>' +
       '<div class="ntb-right">' +
+      '  <button class="ntb-update-pill" id="ntb-update-pill" title="Update available" aria-label="Update available"></button>' +
       '  <button class="ntb-btn" id="ntb-settings" title="Desktop Settings" aria-label="Desktop Settings">' +
       '    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>' +
       '  </button>' +
@@ -285,6 +286,9 @@
     on('ntb-min', () => winMinimize());
     on('ntb-max', () => winToggleMaximize());
     on('ntb-close', () => winClose());
+    on('ntb-update-pill', () => {
+      if (activeUpdateData) renderUpdateModal(activeUpdateData, true);
+    });
 
     // Safety guard: never show duplicate window controls if OS decorations are active
     const w = getCurrentWin();
@@ -453,6 +457,263 @@
     }
   };
 
+  // Desktop Force / Optional Update Gate (backed by admin-api per-OS config)
+  const UPDATE_SKIP_KEY = 'nebron_desktop_skipped_version';
+  let activeUpdateData = null;
+  let updateDismissedSession = false;
+  let updateCheckTimer = null;
+
+  const osPretty = (os) => {
+    const k = String(os || window.__NEBRON_DESKTOP_OS__ || '').toLowerCase();
+    if (k === 'windows') return 'Windows';
+    if (k === 'macos' || k === 'darwin') return 'macOS';
+    if (k === 'linux') return 'Linux';
+    return 'Desktop';
+  };
+
+  const escapeHtml = (str) =>
+    String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const updateTitlebarPill = (data) => {
+    const pill = document.getElementById('ntb-update-pill');
+    if (!pill) return;
+    if (!data || data.status === 'up_to_date') {
+      pill.classList.remove('active', 'force');
+      pill.textContent = '';
+      return;
+    }
+    pill.textContent = (data.status === 'force' ? 'Required ' : 'Update ') + 'v' + (data.latestVersion || '');
+    pill.classList.add('active');
+    pill.classList.toggle('force', data.status === 'force');
+  };
+
+  const closeUpdateModal = () => {
+    const existing = document.getElementById('nebron-update-overlay');
+    if (existing) existing.remove();
+  };
+
+  const renderUpdateModal = (data, ignoreDismiss) => {
+    if (!isRemoteApp || !document.body || !data) return;
+    activeUpdateData = data;
+    updateTitlebarPill(data);
+
+    if (data.status === 'up_to_date') {
+      closeUpdateModal();
+      return;
+    }
+
+    const isForced = data.status === 'force';
+    if (!isForced && !ignoreDismiss && updateDismissedSession) return;
+
+    closeUpdateModal();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'nebron-update-overlay';
+    overlay.className = isForced ? 'nu-overlay nu-force' : 'nu-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', data.title || 'Update available');
+
+    const notes = Array.isArray(data.releaseNotes) ? data.releaseNotes : [];
+    const notesHtml = notes.length
+      ? '<ul class="nu-notes">' + notes.map((n) => '<li>' + escapeHtml(n) + '</li>').join('') + '</ul>'
+      : '';
+
+    const osName = osPretty(data.platform);
+    const primaryLabel = data.platform === 'linux' ? 'Download (.deb)' : data.platform === 'windows' ? 'Download (.exe)' : data.platform === 'macos' ? 'Download (.dmg)' : (data.forceButtonText || 'Update now');
+    const altLabel = data.platform === 'linux' ? 'AppImage' : data.platform === 'windows' ? 'Installer (.msi)' : 'Alternate';
+
+    const formatLinks = [];
+    if (data.altDownloadUrl) {
+      formatLinks.push(
+        '<button type="button" class="nu-link-btn" data-url="' + escapeHtml(data.altDownloadUrl) + '">' + escapeHtml(altLabel) + '</button>'
+      );
+    }
+    if (data.rpmDownloadUrl) {
+      formatLinks.push(
+        '<button type="button" class="nu-link-btn" data-url="' + escapeHtml(data.rpmDownloadUrl) + '">Fedora (.rpm)</button>'
+      );
+    }
+    if (data.releasesUrl) {
+      formatLinks.push(
+        '<button type="button" class="nu-link-btn" data-url="' + escapeHtml(data.releasesUrl) + '">All Releases</button>'
+      );
+    }
+
+    overlay.innerHTML =
+      '<div class="nu-card">' +
+      '  <div class="nu-head">' +
+      '    <span class="nu-badge ' + (isForced ? 'nu-badge-force' : 'nu-badge-opt') + '">' +
+      (isForced ? 'Required Update' : 'Update Available') +
+      '</span>' +
+      '    <span class="nu-os">' + escapeHtml(osName) + (data.source === 'override' ? ' · Custom policy' : '') + '</span>' +
+      '  </div>' +
+      '  <h2 class="nu-title">' + escapeHtml(data.title || 'Update available') + '</h2>' +
+      '  <div class="nu-ver">v' + escapeHtml(data.currentVersion || window.__NEBRON_DESKTOP_VERSION__ || '0.0.0') + ' → <strong>v' + escapeHtml(data.latestVersion || '') + '</strong></div>' +
+      '  <p class="nu-msg">' + escapeHtml(data.message || 'A newer version of Nebron Desktop is ready.') + '</p>' +
+      notesHtml +
+      '  <div class="nu-status" id="nu-status"></div>' +
+      '  <div class="nu-actions">' +
+      '    <button type="button" class="nu-btn nu-btn-primary" id="nu-update-btn">' + escapeHtml(data.forceButtonText || primaryLabel) + '</button>' +
+      (!isForced
+        ? '    <button type="button" class="nu-btn nu-btn-secondary" id="nu-later-btn">' + escapeHtml(data.dismissButtonText || 'Later') + '</button>'
+        : '    <button type="button" class="nu-btn nu-btn-secondary" id="nu-recheck-btn">Re-check</button>') +
+      '  </div>' +
+      (formatLinks.length ? '<div class="nu-formats">' + formatLinks.join('') + '</div>' : '') +
+      '  <div class="nu-foot">' +
+      (!isForced && data.allowSkipVersion
+        ? '<button type="button" class="nu-ghost" id="nu-skip-btn">Skip v' + escapeHtml(data.latestVersion || '') + '</button>'
+        : isForced
+        ? '<span class="nu-force-note">Please install this update to continue using Nebron Desktop.</span>'
+        : '<span></span>') +
+      (isForced ? '<button type="button" class="nu-ghost nu-danger" id="nu-quit-btn">Quit App</button>' : '') +
+      '  </div>' +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    const statusEl = overlay.querySelector('#nu-status');
+    const openUrl = (u) => {
+      if (!u) return;
+      invokeSafe('open_external_url', { url: u }).catch(() =>
+        invokeSafe('plugin:opener|open_url', { url: u }).catch(() => undefined)
+      );
+    };
+
+    const updateBtn = overlay.querySelector('#nu-update-btn');
+    if (updateBtn) {
+      updateBtn.addEventListener('click', async () => {
+        if (data.downloadUrl) {
+          if (statusEl) statusEl.textContent = 'Opening installer download in your browser…';
+          openUrl(data.downloadUrl);
+        } else if (data.releasesUrl) {
+          openUrl(data.releasesUrl);
+        }
+        // Also attempt silent updater check in background only if no external URL was set
+        if (!data.downloadUrl && !data.releasesUrl) {
+          updateBtn.disabled = true;
+          try {
+            await invokeSafe('install_update');
+          } catch (err) {
+            if (statusEl) statusEl.textContent = 'Auto-update unavailable: ' + String(err || '');
+            updateBtn.disabled = false;
+          }
+        }
+      });
+    }
+
+    const laterBtn = overlay.querySelector('#nu-later-btn');
+    if (laterBtn) {
+      laterBtn.addEventListener('click', () => {
+        updateDismissedSession = true;
+        closeUpdateModal();
+      });
+    }
+
+    const skipBtn = overlay.querySelector('#nu-skip-btn');
+    if (skipBtn) {
+      skipBtn.addEventListener('click', () => {
+        try {
+          localStorage.setItem(UPDATE_SKIP_KEY, String(data.latestVersion || ''));
+        } catch (_err) {
+          // ignore
+        }
+        updateDismissedSession = true;
+        closeUpdateModal();
+      });
+    }
+
+    const recheckBtn = overlay.querySelector('#nu-recheck-btn');
+    if (recheckBtn) {
+      recheckBtn.addEventListener('click', () => {
+        if (statusEl) statusEl.textContent = 'Checking for updates…';
+        checkPlatformUpdate(true);
+      });
+    }
+
+    const quitBtn = overlay.querySelector('#nu-quit-btn');
+    if (quitBtn) {
+      quitBtn.addEventListener('click', () => {
+        invokeSafe('quit_app').catch(() => winClose());
+      });
+    }
+
+    overlay.querySelectorAll('.nu-link-btn[data-url]').forEach((btn) => {
+      btn.addEventListener('click', () => openUrl(btn.getAttribute('data-url')));
+    });
+
+    if (!isForced) {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) {
+          updateDismissedSession = true;
+          closeUpdateModal();
+        }
+      });
+    }
+  };
+
+  async function checkPlatformUpdate(manual) {
+    if (!isRemoteApp) return null;
+    try {
+      let data = null;
+      try {
+        data = await invokeSafe('fetch_platform_update');
+      } catch (_err) {
+        // Fallback to direct fetch if older Rust binary is running
+        const os = window.__NEBRON_DESKTOP_OS__ || 'linux';
+        const ver = window.__NEBRON_DESKTOP_VERSION__ || '1.0.0';
+        const res = await fetch(
+          'https://admin-api.nebron.live/public/app-update?platform=' +
+            encodeURIComponent(os) +
+            '&version=' +
+            encodeURIComponent(ver),
+          { headers: { Accept: 'application/json' } }
+        );
+        if (res.ok) data = await res.json();
+      }
+      if (!data || !data.status) return null;
+
+      activeUpdateData = data;
+      updateTitlebarPill(data);
+
+      if (data.status === 'up_to_date') {
+        closeUpdateModal();
+        return data;
+      }
+
+      if (data.status === 'force') {
+        updateDismissedSession = false;
+        renderUpdateModal(data, true);
+        return data;
+      }
+
+      if (!manual && data.allowSkipVersion) {
+        try {
+          if (localStorage.getItem(UPDATE_SKIP_KEY) === String(data.latestVersion || '')) {
+            return data;
+          }
+        } catch (_err) {
+          // ignore
+        }
+      }
+
+      renderUpdateModal(data, Boolean(manual));
+
+      // Schedule next check using server-configured interval
+      const intervalMin = Math.max(1, Math.min(1440, Number(data.checkIntervalMinutes) || 15));
+      if (updateCheckTimer) clearInterval(updateCheckTimer);
+      updateCheckTimer = setInterval(() => checkPlatformUpdate(false), intervalMin * 60 * 1000);
+      return data;
+    } catch (_err) {
+      // Fail open when offline
+      return null;
+    }
+  }
+
   // Receive actions pushed from Rust (tray menu, global hotkeys, deep links)
   window.__NEBRON_DESKTOP_DISPATCH__ = function (action, payload) {
     for (const cb of listeners) {
@@ -486,6 +747,14 @@
       }
     } else if (action === 'open_quick_switcher') {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    } else if (action === 'show_update_modal' && typeof payload === 'string') {
+      try {
+        const parsed = JSON.parse(payload);
+        updateDismissedSession = false;
+        renderUpdateModal(parsed, true);
+      } catch (_err) {
+        checkPlatformUpdate(true);
+      }
     } else if (action === 'navigate' && typeof payload === 'string' && payload.startsWith('/')) {
       window.location.href = payload;
     }
@@ -532,7 +801,10 @@
     },
     openSettings: () => invokeSafe('open_desktop_settings'),
     checkForUpdates: () => invokeSafe('check_for_updates'),
+    checkPlatformUpdate: (manual) => checkPlatformUpdate(Boolean(manual)),
+    showUpdateModal: () => activeUpdateData && renderUpdateModal(activeUpdateData, true),
     installUpdate: () => invokeSafe('install_update'),
+    quitApp: () => invokeSafe('quit_app'),
     onAction: (cb) => {
       listeners.add(cb);
       return () => listeners.delete(cb);
@@ -665,6 +937,11 @@
     attachTitleObserver();
     registerCacheWorker();
     prefetchCoreRoutes();
+    // Check desktop update policy shortly after startup and every 15m
+    setTimeout(() => checkPlatformUpdate(false), 1800);
+    if (!updateCheckTimer) {
+      updateCheckTimer = setInterval(() => checkPlatformUpdate(false), 15 * 60 * 1000);
+    }
   };
 
   injectCss();

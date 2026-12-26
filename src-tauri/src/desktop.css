@@ -314,3 +314,221 @@ html[data-nebron-desktop="true"] ::-webkit-scrollbar-thumb:hover {
   margin: 4px 6px;
   background: rgba(255, 255, 255, 0.07);
 }
+
+/* Titlebar Update Pill */
+#nebron-titlebar .ntb-update-pill {
+  display: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  margin-right: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  background: rgba(34, 211, 238, 0.14);
+  color: #67e8f9;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#nebron-titlebar .ntb-update-pill:hover {
+  background: rgba(34, 211, 238, 0.24);
+  color: #cffafe;
+}
+#nebron-titlebar .ntb-update-pill.active {
+  display: inline-flex;
+}
+#nebron-titlebar .ntb-update-pill.force {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+/* Desktop Force / Optional Update Overlay */
+#nebron-update-overlay.nu-overlay {
+  position: fixed;
+  top: var(--nebron-tb-h);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147483590;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 6, 10, 0.78);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+}
+#nebron-update-overlay.nu-force {
+  background: rgba(5, 6, 10, 0.94);
+}
+#nebron-update-overlay .nu-card {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0f1117;
+  padding: 24px;
+  color: #f4f4f5;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.75);
+}
+#nebron-update-overlay.nu-force .nu-card {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+#nebron-update-overlay .nu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#nebron-update-overlay .nu-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+#nebron-update-overlay .nu-badge-opt {
+  background: rgba(34, 211, 238, 0.14);
+  color: #67e8f9;
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+#nebron-update-overlay .nu-badge-force {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+}
+#nebron-update-overlay .nu-os {
+  font-size: 11px;
+  color: #a1a1aa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#nebron-update-overlay .nu-title {
+  margin: 14px 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+#nebron-update-overlay .nu-ver {
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #94a3b8;
+}
+#nebron-update-overlay .nu-ver strong {
+  color: #67e8f9;
+}
+#nebron-update-overlay.nu-force .nu-ver strong {
+  color: #fda4af;
+}
+#nebron-update-overlay .nu-msg {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+#nebron-update-overlay .nu-notes {
+  margin: 12px 0 0;
+  padding: 10px 12px 10px 26px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+  list-style: disc;
+}
+#nebron-update-overlay .nu-status {
+  margin-top: 10px;
+  min-height: 14px;
+  font-size: 11.5px;
+  color: #67e8f9;
+}
+#nebron-update-overlay .nu-actions {
+  margin-top: 14px;
+  display: flex;
+  gap: 8px;
+}
+#nebron-update-overlay .nu-btn {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+#nebron-update-overlay .nu-btn-primary {
+  background: #ffffff;
+  color: #09090b;
+}
+#nebron-update-overlay .nu-btn-primary:hover {
+  background: #e2e8f0;
+}
+#nebron-update-overlay.nu-force .nu-btn-primary {
+  background: #f43f5e;
+  color: #fff;
+}
+#nebron-update-overlay.nu-force .nu-btn-primary:hover {
+  background: #e11d48;
+}
+#nebron-update-overlay .nu-btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+}
+#nebron-update-overlay .nu-btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+#nebron-update-overlay .nu-formats {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#nebron-update-overlay .nu-link-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: #cbd5e1;
+  font-size: 11px;
+  cursor: pointer;
+}
+#nebron-update-overlay .nu-link-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+#nebron-update-overlay .nu-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+#nebron-update-overlay .nu-ghost {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+#nebron-update-overlay .nu-ghost:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+#nebron-update-overlay .nu-danger:hover {
+  color: #fda4af;
+}
+#nebron-update-overlay .nu-force-note {
+  font-size: 11px;
+  color: #a1a1aa;
+}

@@ -109,6 +109,51 @@ fn normalized_os() -> &'static str {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_trusted_nebron_uri(uri: Option<&str>) -> bool {
+    let Some(raw) = uri else {
+        return false;
+    };
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    host == "nebron.live" || host.ends_with(".nebron.live")
+}
+
+#[cfg(target_os = "linux")]
+fn configure_linux_webview(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|platform_webview| {
+        use webkit2gtk::glib::object::ObjectExt;
+        use webkit2gtk::{
+            PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt,
+        };
+
+        let wv = platform_webview.inner();
+        if let Some(settings) = WebViewExt::settings(&wv) {
+            settings.set_enable_webrtc(true);
+            settings.set_enable_media_stream(true);
+            settings.set_enable_media(true);
+            settings.set_enable_media_capabilities(true);
+            settings.set_enable_mediasource(true);
+            settings.set_enable_webaudio(true);
+            settings.set_enable_encrypted_media(true);
+        }
+
+        wv.connect_permission_request(|view, req| {
+            let uri = WebViewExt::uri(view);
+            if req.is::<UserMediaPermissionRequest>() && is_trusted_nebron_uri(uri.as_deref()) {
+                req.allow();
+                return true;
+            }
+            false
+        });
+    });
+}
+
 fn inject_bridge(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -723,6 +768,8 @@ pub fn run() {
             // Enforce frameless single custom titlebar (prevents double titlebars after upgrading)
             // and apply saved zoom + inject native bridge
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                configure_linux_webview(&win);
                 let _ = win.set_decorations(false);
                 let _ = win.set_fullscreen(false);
                 let zoom = clamp_zoom(loaded.zoom_factor);

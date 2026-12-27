@@ -1,0 +1,105 @@
+{
+  "name": "nebron-desktop-linux",
+  "version": "1.2.0",
+  "description": "Nebron Desktop for Linux (Electron + Chromium with native WebRTC, LiveKit voice, video & screen share)",
+  "main": "main.js",
+  "private": true,
+  "homepage": "https://nebron.live",
+  "author": "Nebron <nebron@zenuxs.in>",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build:deb": "electron-builder --linux deb",
+    "build:appimage": "electron-builder --linux AppImage",
+    "build:linux": "electron-builder --linux deb AppImage"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "live.nebron.desktop",
+    "productName": "Nebron",
+    "artifactName": "Nebron_${version}_${arch}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../src-tauri/src/bridge.js",
+        "to": "bridge.js"
+      },
+      {
+        "from": "../src-tauri/src/desktop.css",
+        "to": "desktop.css"
+      },
+      {
+        "from": "../src-tauri/icons/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "../src-tauri/icons/tray-icon.png",
+        "to": "tray-icon.png"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "Nebron",
+        "schemes": [
+          "nebron"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "nebron-desktop",
+      "category": "Network;InstantMessaging;Chat;",
+      "icon": "../src-tauri/icons/icon.png",
+      "synopsis": "Chat, Spaces, Voice & Reels — Nebron Desktop",
+      "desktop": {
+        "entry": {
+          "Name": "Nebron",
+          "Comment": "Chat, Spaces, Voice & Reels — Nebron Desktop (Chromium WebRTC)",
+          "Categories": "Network;InstantMessaging;Chat;",
+          "MimeType": "x-scheme-handler/nebron;"
+        }
+      }
+    },
+    "deb": {
+      "packageName": "nebron",
+      "priority": "optional",
+      "packageCategory": "net",
+      "compression": "xz",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    }
+  }
+}

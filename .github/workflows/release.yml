@@ -16,8 +16,6 @@ jobs:
         include:
           - platform: macos-latest
             args: --target universal-apple-darwin
-          - platform: ubuntu-22.04
-            args: ''
           - platform: windows-latest
             args: ''
 
@@ -60,7 +58,38 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Nebron Desktop ${{ github.ref_name }}'
-          releaseBody: 'Automated cross-platform desktop release (Windows, macOS Universal, Linux).'
+          releaseBody: 'Automated cross-platform desktop release (Windows, macOS Universal, Linux with Chromium WebRTC).'
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
+
+  linux-electron:
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Electron Linux dependencies
+        working-directory: electron
+        run: npm install
+
+      - name: Build Linux Electron installers (.deb + .AppImage)
+        working-directory: electron
+        run: npm run build:linux
+
+      - name: Upload Linux Electron builds to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            electron/dist/Nebron_*.deb
+            electron/dist/Nebron_*.AppImage
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

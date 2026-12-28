@@ -496,6 +496,20 @@
     if (existing) existing.remove();
   };
 
+  const callActive = () => document.documentElement?.dataset.nebronCall === 'active';
+  let deferredUpdate = false;
+  window.addEventListener('nebron-call-change', () => {
+    if (callActive()) {
+      if (document.getElementById('nebron-update-overlay')) {
+        deferredUpdate = true;
+        closeUpdateModal();
+      }
+    } else if (deferredUpdate) {
+      deferredUpdate = false;
+      renderUpdateModal(activeUpdateData, true);
+    }
+  });
+
   const renderUpdateModal = (data, ignoreDismiss) => {
     if (!isRemoteApp || !document.body || !data) return;
     activeUpdateData = data;
@@ -508,6 +522,10 @@
 
     const isForced = data.status === 'force';
     if (!isForced && !ignoreDismiss && updateDismissedSession) return;
+    if (callActive()) {
+      deferredUpdate = true;
+      return;
+    }
 
     closeUpdateModal();
 
@@ -803,7 +821,7 @@
     checkForUpdates: () => invokeSafe('check_for_updates'),
     checkPlatformUpdate: (manual) => checkPlatformUpdate(Boolean(manual)),
     showUpdateModal: () => activeUpdateData && renderUpdateModal(activeUpdateData, true),
-    installUpdate: () => invokeSafe('install_update'),
+    installUpdate: () => callActive() ? Promise.resolve(false) : invokeSafe('install_update'),
     quitApp: () => invokeSafe('quit_app'),
     onAction: (cb) => {
       listeners.add(cb);

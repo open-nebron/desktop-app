@@ -10,9 +10,11 @@ Connects directly to `https://app.nebron.live` (or a self-hosted server URL) wit
 | :--- | :--- | :--- |
 | **Web App** | Always Latest | [Launch Web App (`app.nebron.live`)](https://app.nebron.live) · [Sign In](https://app.nebron.live/login) · [Register](https://app.nebron.live/register) |
 | **Android** | `v1.0.0` | [APK (158 MB, Android 8+)](https://drive.zenuxs.in/s/3kiUNwBm7b46NoQ/download) |
-| **Windows** | `v1.1.3` | [Setup `.exe` (2.4 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.3/Nebron_1.1.3_x64-setup.exe) · [Installer `.msi` (3.4 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.3/Nebron_1.1.3_x64_en-US.msi) |
-| **Linux** | `v1.1.3` | [Debian/Ubuntu `.deb` (4.2 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.3/Nebron_1.1.3_amd64.deb) · [`.AppImage` (79 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.3/Nebron_1.1.3_amd64.AppImage) · [Fedora/RHEL `.rpm` (4.2 MB)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.3/Nebron-1.1.3-1.x86_64.rpm) |
-| **macOS** | `v1.1.0` | [Universal `.dmg` (7.0 MB, Apple Silicon + Intel)](https://github.com/open-nebron/desktop-app/releases/download/v1.1.0/Nebron_1.1.0_universal.dmg) |
+| **Windows** | `v1.2.0` | [Setup (.exe)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x64-setup.exe) · [Installer (.msi)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x64_en-US.msi) |
+| **Linux** | `v1.2.0` | [Debian/Ubuntu (.deb)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_amd64.deb) · [AppImage](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x86_64.AppImage) |
+| **macOS** | `v1.2.0` | [Universal DMG for Apple Silicon and Intel](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_universal.dmg) |
+
+Enable automatic game detection in **Settings → Connections → Live activity → Games**. You can choose an audience and hide individual games. The desktop app matches supported processes locally and sends the recognized game ID to Nebron.
 
 - **All Desktop Releases:** https://github.com/open-nebron/desktop-app/releases
 - **Landing Page Downloads:** https://nebron.live/downloads

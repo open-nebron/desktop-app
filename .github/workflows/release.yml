@@ -58,7 +58,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Nebron Desktop ${{ github.ref_name }}'
-          releaseBody: 'Automated cross-platform desktop release (Windows, macOS Universal, Linux with Chromium WebRTC).'
+          releaseBody: 'Automatic game detection for supported games. Enable it in Settings → Connections → Live activity → Games. Includes individual game visibility controls and defers update prompts during active calls.'
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}

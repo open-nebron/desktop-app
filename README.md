@@ -10,9 +10,9 @@ Connects directly to `https://app.nebron.live` (or a self-hosted server URL) wit
 | :--- | :--- | :--- |
 | **Web App** | Always Latest | [Launch Web App (`app.nebron.live`)](https://app.nebron.live) · [Sign In](https://app.nebron.live/login) · [Register](https://app.nebron.live/register) |
 | **Android** | `v1.0.0` | [APK (158 MB, Android 8+)](https://drive.zenuxs.in/s/3kiUNwBm7b46NoQ/download) |
-| **Windows** | `v1.2.0` | [Setup (.exe)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x64-setup.exe) · [Installer (.msi)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x64_en-US.msi) |
-| **Linux** | `v1.2.0` | [Debian/Ubuntu (.deb)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_amd64.deb) · [AppImage](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_x86_64.AppImage) |
-| **macOS** | `v1.2.0` | [Universal DMG for Apple Silicon and Intel](https://github.com/open-nebron/desktop-app/releases/download/v1.2.0/Nebron_1.2.0_universal.dmg) |
+| **Windows** | `v1.2.1` | [Setup (.exe)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.1/Nebron_1.2.1_x64-setup.exe) · [Installer (.msi)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.1/Nebron_1.2.1_x64_en-US.msi) |
+| **Linux** | `v1.2.1` | [Debian/Ubuntu (.deb)](https://github.com/open-nebron/desktop-app/releases/download/v1.2.1/Nebron_1.2.1_amd64.deb) · [AppImage](https://github.com/open-nebron/desktop-app/releases/download/v1.2.1/Nebron_1.2.1_x86_64.AppImage) |
+| **macOS** | `v1.2.1` | [Universal DMG for Apple Silicon and Intel](https://github.com/open-nebron/desktop-app/releases/download/v1.2.1/Nebron_1.2.1_universal.dmg) |
 
 Enable automatic game detection in **Settings → Connections → Live activity → Games**. You can choose an audience and hide individual games. The desktop app matches supported processes locally and sends the recognized game ID to Nebron.
 

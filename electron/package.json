@@ -1,6 +1,6 @@
 {
   "name": "nebron-desktop-linux",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Nebron Desktop for Linux (Electron + Chromium with native WebRTC, LiveKit voice, video & screen share)",
   "main": "main.js",
   "private": true,

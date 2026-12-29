@@ -1,37 +1,34 @@
 use std::collections::HashMap;
-use std::process::Command;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
+fn match_game_name(games: &HashMap<String, String>, raw: &str) -> Option<String> {
+    let executable = raw
+        .trim()
+        .strip_prefix('"')
+        .and_then(|v| v.split('"').next())
+        .unwrap_or(raw.trim());
+    let file = executable.rsplit(['/', '\\']).next()?.to_lowercase();
+    games
+        .get(file.strip_suffix(".exe").unwrap_or(&file))
+        .cloned()
+}
+
+#[cfg(test)]
 fn match_game(output: &str) -> Option<String> {
     let games: HashMap<String, String> = serde_json::from_str(include_str!("games.json")).ok()?;
-    output.lines().find_map(|line| {
-        let raw = line.trim();
-        let executable = raw
-            .strip_prefix('"')
-            .and_then(|v| v.split('"').next())
-            .unwrap_or(raw);
-        let file = executable.rsplit(['/', '\\']).next()?.to_lowercase();
-        games
-            .get(file.strip_suffix(".exe").unwrap_or(&file))
-            .cloned()
-    })
+    output.lines().find_map(|line| match_game_name(&games, line))
 }
 
 fn detected() -> Option<String> {
-    #[cfg(windows)]
-    let output = {
-        use std::os::windows::process::CommandExt;
-        Command::new("tasklist.exe")
-            .args(["/FO", "CSV", "/NH"])
-            .creation_flags(0x08000000)
-            .output()
-            .ok()?
-    };
-    #[cfg(not(windows))]
-    let output = Command::new("/bin/ps")
-        .args(["-x", "-o", "comm="])
-        .output()
-        .ok()?;
-    match_game(&String::from_utf8_lossy(&output.stdout))
+    let games: HashMap<String, String> = serde_json::from_str(include_str!("games.json")).ok()?;
+    let mut system = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+    );
+    system.refresh_processes(ProcessesToUpdate::All, true);
+    system.processes().values().find_map(|process| {
+        let name = process.name().to_string_lossy();
+        match_game_name(&games, &name)
+    })
 }
 
 #[tauri::command]

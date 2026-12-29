@@ -45,6 +45,7 @@ function resourcePath(name) {
     return path.join(process.resourcesPath, name);
   }
   const map = {
+    'games.json': path.join(__dirname, '..', 'src-tauri', 'src', 'games.json'),
     'bridge.js': path.join(__dirname, '..', 'src-tauri', 'src', 'bridge.js'),
     'desktop.css': path.join(__dirname, '..', 'src-tauri', 'src', 'desktop.css'),
     'icon.png': path.join(__dirname, '..', 'src-tauri', 'icons', 'icon.png'),
@@ -406,6 +407,19 @@ function registerIpc() {
 
   ipcMain.handle('nebron:invoke', async (_event, cmd, args) => {
     switch (cmd) {
+      case 'active_game': {
+        if (_event.sender !== mainWindow?.webContents ||
+            _event.senderFrame !== _event.sender.mainFrame ||
+            new URL(_event.senderFrame.url).origin !== DEFAULT_SERVER_URL) return null;
+        const games = JSON.parse(await fs.promises.readFile(resourcePath('games.json'), 'utf8'));
+        const run = require('node:util').promisify(require('node:child_process').execFile);
+        const { stdout } = await run('/bin/ps', ['-x', '-o', 'comm='], { timeout: 3000 });
+        for (const entry of stdout.split('\n')) {
+          const name = path.basename(entry.trim()).toLowerCase().replace(/\.exe$/, '');
+          if (Object.hasOwn(games, name)) return games[name];
+        }
+        return null;
+      }
       case 'get_desktop_info':
         return { version: app.getVersion(), os: 'linux', arch: process.arch, engine: 'electron' };
       case 'get_desktop_settings':

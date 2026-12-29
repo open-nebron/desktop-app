@@ -782,6 +782,7 @@
     isDesktop: true,
     version: window.__NEBRON_DESKTOP_VERSION__ || '1.0.0',
     platform: navigator.platform || 'desktop',
+    activeGame: () => invokeSafe('active_game'),
     getSettings: () => invokeSafe('get_desktop_settings'),
     saveSettings: (patch) =>
       invokeSafe('save_desktop_settings', { patch }).then((res) => {

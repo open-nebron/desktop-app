@@ -1,3 +1,4 @@
+mod games;
 mod settings;
 
 use settings::{
@@ -848,6 +849,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            games::active_game,
             get_desktop_info,
             get_desktop_settings,
             save_desktop_settings,

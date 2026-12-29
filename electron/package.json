@@ -31,6 +31,7 @@
       "package.json"
     ],
     "extraResources": [
+      { "from": "../src-tauri/src/games.json", "to": "games.json" },
       {
         "from": "../src-tauri/src/bridge.js",
         "to": "bridge.js"
